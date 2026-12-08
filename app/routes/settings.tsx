@@ -12,6 +12,7 @@ import { Label } from "~/components/ui/label";
 import { Textarea } from "~/components/ui/textarea";
 import { UserRole, RefundStatus, users } from "~/db/schema";
 import { AlertTriangle } from "lucide-react";
+import { Switch } from "radix-ui";
 import { data, isRouteErrorResponse, Link } from "react-router";
 import { db } from "~/db";
 import { eq } from "drizzle-orm";
@@ -19,11 +20,57 @@ import { formatPrice } from "~/lib/utils";
 import { listRefundRequestsForBuyer } from "~/lib/refunds.server";
 import { getNotifications } from "~/lib/notifications.server";
 import { updateProfile } from "~/lib/users.server";
+import {
+  listPreferenceSwitches,
+  savePreferenceSwitch,
+} from "~/lib/notification-preferences.server";
+import {
+  NOTIFICATION_CATEGORIES,
+  type NotificationCategory,
+} from "~/lib/notifications";
 
-const settingsSchema = z.object({
-  name: z.string().trim().min(1, "Name cannot be empty."),
-  bio: z.string().trim().optional(),
-});
+const settingsSchema = z.discriminatedUnion("intent", [
+  z.object({
+    intent: z.literal("profile"),
+    name: z.string().trim().min(1, "Name cannot be empty."),
+    bio: z.string().trim().optional(),
+  }),
+  z.object({
+    intent: z.literal("preference"),
+    category: z.enum(NOTIFICATION_CATEGORIES),
+    enabled: z.enum(["true", "false"]).transform((value) => value === "true"),
+  }),
+]);
+
+const SWITCH_LABELS: Record<
+  NotificationCategory,
+  { label: string; description: string }
+> = {
+  "refund-request-updates": {
+    label: "Refund Request updates",
+    description: "When we receive, approve or decline your Refund Request.",
+  },
+  "open-refund-requests": {
+    label: "Open Refund Requests",
+    description: "When someone asks for a refund.",
+  },
+  "seat-claims": {
+    label: "Seat claims",
+    description: "When someone claims a seat on your Team Licence.",
+  },
+  enrollments: {
+    label: "Enrollments",
+    description: "When someone enrolls in one of your courses.",
+  },
+  "discussion-questions": {
+    label: "Discussion Questions",
+    description: "When a student asks a question on one of your lessons.",
+  },
+  "discussion-replies": {
+    label: "Discussion Replies",
+    description: "When someone replies to your question.",
+  },
+};
 
 export function meta() {
   return [
@@ -53,6 +100,20 @@ export async function loader({ request }: Route.LoaderArgs) {
 
   const refundRequests = listRefundRequestsForBuyer(db, currentUserId);
 
+  let preferenceSwitches: Awaited<ReturnType<typeof listPreferenceSwitches>> =
+    [];
+  let preferencesUnavailable = false;
+  try {
+    preferenceSwitches = await listPreferenceSwitches(
+      db,
+      getNotifications(),
+      currentUserId
+    );
+  } catch (error) {
+    console.error("[notifications] could not load preferences", error);
+    preferencesUnavailable = true;
+  }
+
   return {
     user: {
       id: currentUser.id,
@@ -62,6 +123,8 @@ export async function loader({ request }: Route.LoaderArgs) {
       role: currentUser.role,
     },
     refundRequests,
+    preferenceSwitches,
+    preferencesUnavailable,
   };
 }
 
@@ -88,6 +151,29 @@ export async function action({ request }: Route.ActionArgs) {
     return data({ errors: parsed.errors }, { status: 400 });
   }
 
+  if (parsed.data.intent === "preference") {
+    const { category, enabled } = parsed.data;
+    try {
+      await savePreferenceSwitch(
+        db,
+        getNotifications(),
+        currentUser.id,
+        category,
+        enabled
+      );
+    } catch (error) {
+      console.error(
+        `[notifications] could not save ${category} for user ${currentUser.id}`,
+        error
+      );
+      return data(
+        { preferenceError: "Couldn't save that setting. Please try again." },
+        { status: 502 }
+      );
+    }
+    return { preferenceSaved: true };
+  }
+
   const { name, bio } = parsed.data;
 
   await updateProfile(db, getNotifications(), currentUser.id, {
@@ -98,7 +184,8 @@ export async function action({ request }: Route.ActionArgs) {
 }
 
 export default function Settings({ loaderData }: Route.ComponentProps) {
-  const { user, refundRequests } = loaderData;
+  const { user, refundRequests, preferenceSwitches, preferencesUnavailable } =
+    loaderData;
   const openCount = refundRequests.filter(
     (refundRequest) => refundRequest.status === RefundStatus.Open
   ).length;
@@ -139,6 +226,7 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
         </CardHeader>
         <CardContent>
           <fetcher.Form method="post" className="space-y-4">
+            <input type="hidden" name="intent" value="profile" />
             <div className="space-y-2">
               <Label htmlFor="name">Name</Label>
               <Input
@@ -185,6 +273,30 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
               {fetcher.state !== "idle" ? "Saving..." : "Save Changes"}
             </Button>
           </fetcher.Form>
+        </CardContent>
+      </Card>
+
+      <Card id="notifications" className="mt-8 max-w-md scroll-mt-6">
+        <CardHeader>
+          <h2 className="text-lg font-semibold">Notifications</h2>
+          <p className="text-sm text-muted-foreground">
+            Choose what shows up in your Notification Feed.
+          </p>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {preferencesUnavailable ? (
+            <p className="text-sm text-muted-foreground">
+              Notification settings aren't available right now.
+            </p>
+          ) : (
+            preferenceSwitches.map((preferenceSwitch) => (
+              <PreferenceSwitchRow
+                key={preferenceSwitch.category}
+                category={preferenceSwitch.category}
+                enabled={preferenceSwitch.enabled}
+              />
+            ))
+          )}
         </CardContent>
       </Card>
 
@@ -235,6 +347,56 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
           </CardContent>
         </Card>
       )}
+    </div>
+  );
+}
+
+// Saves on each flip. The switch shows the new value straight away; a failed
+// save drops the pending value, so it flips back, and a toast explains.
+function PreferenceSwitchRow({
+  category,
+  enabled,
+}: {
+  category: NotificationCategory;
+  enabled: boolean;
+}) {
+  const fetcher = useFetcher<typeof action>({ key: `preference-${category}` });
+  const pending = fetcher.formData?.get("enabled");
+  const checked = pending === undefined || pending === null
+    ? enabled
+    : pending === "true";
+  const { label, description } = SWITCH_LABELS[category];
+  const id = `preference-${category}`;
+
+  useEffect(() => {
+    if (
+      fetcher.state === "idle" &&
+      fetcher.data &&
+      "preferenceError" in fetcher.data
+    ) {
+      toast.error(fetcher.data.preferenceError);
+    }
+  }, [fetcher.state, fetcher.data]);
+
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div>
+        <Label htmlFor={id}>{label}</Label>
+        <p className="mt-1 text-xs text-muted-foreground">{description}</p>
+      </div>
+      <Switch.Root
+        id={id}
+        checked={checked}
+        onCheckedChange={(next) =>
+          fetcher.submit(
+            { intent: "preference", category, enabled: String(next) },
+            { method: "post" }
+          )
+        }
+        className="relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full bg-input transition-colors data-[state=checked]:bg-primary"
+      >
+        <Switch.Thumb className="block size-4 translate-x-0.5 rounded-full bg-background shadow transition-transform data-[state=checked]:translate-x-[1.125rem]" />
+      </Switch.Root>
     </div>
   );
 }
