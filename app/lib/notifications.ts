@@ -31,6 +31,13 @@ export function describeNotification(
 ): NotificationRow {
   const who = actorName ?? text(data, "actorName") ?? "Someone";
   switch (kind) {
+    case "discussion-question":
+      return {
+        title: `${who} asked a question`,
+        detail: [text(data, "lessonTitle"), text(data, "snippet")]
+          .filter(Boolean)
+          .join(": "),
+      };
     case "discussion-reply":
       return {
         title: `${who} replied to your question`,
