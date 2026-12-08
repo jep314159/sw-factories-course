@@ -87,6 +87,40 @@ describe("listPreferenceSwitches", () => {
   });
 });
 
+describe("listPreferenceSwitches for Instructors", () => {
+  it("follows owning a course, not the Instructor role label", async () => {
+    const courselessInstructor = db
+      .insert(schema.users)
+      .values({
+        name: "No Courses",
+        email: "nocourses@example.com",
+        role: schema.UserRole.Instructor,
+      })
+      .returning()
+      .get();
+    db.insert(schema.courses)
+      .values({
+        title: "Student-owned Course",
+        slug: "student-owned-course",
+        description: "A course whose Instructor has the Student role",
+        salesCopy: "Sales copy",
+        status: schema.CourseStatus.Draft,
+        instructorId: base.user.id,
+        categoryId: base.category.id,
+      })
+      .run();
+
+    expect(await shownCategories(courselessInstructor.id)).toEqual([
+      "discussion-replies",
+    ]);
+    expect(await shownCategories(base.user.id)).toEqual([
+      "enrollments",
+      "discussion-questions",
+      "discussion-replies",
+    ]);
+  });
+});
+
 describe("savePreferenceSwitch", () => {
   it("saves one category and leaves the others unchanged", async () => {
     notifications.preferences.set(base.instructor.id, {

@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import {
+  courses,
   purchases,
   teamMembers,
   TeamMemberRole,
@@ -43,7 +44,11 @@ function shownCategories(db: Db, userId: number): NotificationCategory[] {
       )
     )
     .get();
-  const isInstructor = user.role === UserRole.Instructor;
+  const isInstructor = !!db
+    .select({ id: courses.id })
+    .from(courses)
+    .where(eq(courses.instructorId, userId))
+    .get();
   const shown: Record<NotificationCategory, boolean> = {
     "refund-request-updates": hasPurchase,
     "open-refund-requests": user.role === UserRole.Admin,
