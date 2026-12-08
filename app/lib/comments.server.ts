@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { comments, courses, lessons, modules, users } from "~/db/schema";
 import { MAX_COMMENT_LENGTH, MIN_COMMENT_LENGTH } from "~/lib/comments";
 import {
+  archiveForCommentSafely,
   triggerSafely,
   type NotificationPerson,
   type Notifications,
@@ -70,6 +71,7 @@ function getPerson(db: Db, userId: number): NotificationPerson | undefined {
 }
 
 // A null parentId creates a Discussion Question; otherwise a Discussion Reply.
+// A Discussion Question notifies the course's Instructor, unless they asked it.
 // A Discussion Reply notifies the question's author, unless they wrote it.
 export async function createComment(
   db: Db,
@@ -112,6 +114,29 @@ export async function createComment(
     .returning()
     .get();
 
+  const url = `/courses/${course.courseSlug}/lessons/${lessonId}#comment-${comment.id}`;
+
+  if (!parent && course.instructorId !== userId) {
+    const instructor = getPerson(db, course.instructorId);
+    const asker = getPerson(db, userId);
+    if (instructor && asker) {
+      await triggerSafely(notifications, {
+        kind: "discussion-question",
+        recipients: [instructor],
+        actor: asker,
+        data: {
+          commentId: comment.id,
+          lessonId,
+          lessonTitle: course.lessonTitle,
+          courseTitle: course.courseTitle,
+          snippet: snippetOf(trimmed),
+          url,
+        },
+        idempotencyKey: `discussion-question:${comment.id}`,
+      });
+    }
+  }
+
   if (parent && parent.userId !== userId) {
     const questionAuthor = getPerson(db, parent.userId);
     const replier = getPerson(db, userId);
@@ -127,7 +152,7 @@ export async function createComment(
           lessonTitle: course.lessonTitle,
           courseTitle: course.courseTitle,
           snippet: snippetOf(trimmed),
-          url: `/courses/${course.courseSlug}/lessons/${lessonId}#comment-${comment.id}`,
+          url,
         },
         idempotencyKey: `discussion-reply:${comment.id}`,
       });
@@ -166,9 +191,12 @@ export function updateComment(
 }
 
 // Soft delete: the row stays so a deleted Discussion Question keeps its
-// Discussion Replies readable. Deleting twice is a no-op.
-export function deleteComment(
+// Discussion Replies readable. Deleting twice is a no-op. The first deletion
+// archives the Notifications this comment caused; Discussion Reply
+// Notifications under a deleted question stay.
+export async function deleteComment(
   db: Db,
+  notifications: Notifications,
   commentId: number,
   userId: number,
   isStaff: boolean,
@@ -185,10 +213,14 @@ export function deleteComment(
     return existing;
   }
 
-  return db
+  const deleted = db
     .update(comments)
     .set({ deletedAt: now.toISOString() })
     .where(eq(comments.id, commentId))
     .returning()
     .get();
+
+  await archiveForCommentSafely(notifications, commentId);
+
+  return deleted;
 }

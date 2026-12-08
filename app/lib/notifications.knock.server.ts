@@ -129,6 +129,19 @@ export function knockNotifications(options: {
         channels: existing?.channels ?? null,
       });
     },
+    async archiveForComment(commentId) {
+      // Trigger data matching is type-sensitive, so commentId stays a number.
+      const messageIds: string[] = [];
+      for await (const message of knock.messages.list({
+        trigger_data: JSON.stringify({ commentId }),
+        page_size: 50,
+      })) {
+        messageIds.push(message.id);
+      }
+      for (const messageId of messageIds) {
+        await knock.messages.archive(messageId);
+      }
+    },
     async signUserToken(userId) {
       if (!options.signingKey) return null;
       return signUserToken(String(userId), {
