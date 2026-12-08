@@ -357,7 +357,7 @@ export function getRefundOffer(
 // ─── Refund Request Notifications ───
 // Triggered after the write commits; a failure never fails the Refund Request.
 
-function toPerson(user: typeof users.$inferSelect): NotificationPerson {
+export function toPerson(user: typeof users.$inferSelect): NotificationPerson {
   return {
     id: user.id,
     name: user.name,

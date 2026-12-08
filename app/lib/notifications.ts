@@ -66,6 +66,13 @@ function purchaseOf(data: NotificationData): string {
   return [text(data, "courseTitle"), price(data)].filter(Boolean).join(", ");
 }
 
+function seatsLeft(data: NotificationData): string | null {
+  const left = data.seatsLeft;
+  if (typeof left !== "number") return null;
+  if (left === 0) return "no Seats left";
+  return left === 1 ? "1 Seat left" : `${left} Seats left`;
+}
+
 function text(data: NotificationData, key: string): string | null {
   const value = data[key];
   return value === null || value === undefined ? null : String(value);
@@ -121,6 +128,18 @@ export function describeNotification(
             .join(": "),
           "You can ask again.",
         ].join(". "),
+      };
+    case "seat-claimed":
+      return {
+        title: `${who} claimed a Seat`,
+        detail: [text(data, "courseTitle"), seatsLeft(data)]
+          .filter(Boolean)
+          .join(": "),
+      };
+    case "new-enrollment":
+      return {
+        title: `${who} enrolled`,
+        detail: text(data, "courseTitle"),
       };
     default:
       return { title: "New Notification", detail: null };
