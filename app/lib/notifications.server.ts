@@ -1,9 +1,21 @@
 import { existsSync } from "node:fs";
 import type { NotificationFeedConfig } from "~/lib/notification-feed";
-import type { NotificationData, NotificationKind } from "~/lib/notifications";
+import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  type NotificationCategory,
+  type NotificationChannel,
+  type NotificationData,
+  type NotificationKind,
+  type NotificationPreferences,
+} from "~/lib/notifications";
 import { knockNotifications } from "~/lib/notifications.knock.server";
 
 export type { NotificationData, NotificationKind };
+export type {
+  NotificationCategory,
+  NotificationChannel,
+  NotificationPreferences,
+};
 
 // ─── Notifications ───
 // The server side of Notifications, in Cadence's own terms. Domain services
@@ -38,7 +50,18 @@ export interface Notifications {
   // A token that lets the browser read this person's Notification Feed, or
   // null when there is no feed to read (no vendor configured).
   signUserToken(userId: number): Promise<string | null>;
+  // Creates or updates the person with the vendor. Role is never sent.
+  identifyUser(person: NotificationPerson): Promise<void>;
+  // The preferences stored for the person, or null when they have none yet.
+  // Categories they never set are left out.
+  readPreferences(userId: number): Promise<StoredPreferences | null>;
+  // Replaces the person's stored preferences with these.
+  writePreferences(userId: number, preferences: StoredPreferences): Promise<void>;
 }
+
+export type StoredPreferences = Partial<
+  Record<NotificationCategory, Partial<Record<NotificationChannel, boolean>>>
+>;
 
 export function noopNotifications(
   log: (message: string) => void = console.info
@@ -54,6 +77,13 @@ export function noopNotifications(
     async signUserToken() {
       return null;
     },
+    async identifyUser(person) {
+      log(`[notifications] no Knock key; skipped syncing user ${person.id}`);
+    },
+    async readPreferences() {
+      return null;
+    },
+    async writePreferences() {},
   };
 }
 
@@ -71,6 +101,68 @@ export async function triggerSafely(
       error
     );
   }
+}
+
+// ─── User sync and preferences ───
+
+// Identifies the person, then gives them the default preferences unless they
+// already have some. Safe to run again: existing preferences are left alone.
+export async function syncUser(
+  notifications: Notifications,
+  person: NotificationPerson
+): Promise<void> {
+  await notifications.identifyUser(person);
+  const stored = await notifications.readPreferences(person.id);
+  if (stored === null) {
+    await notifications.writePreferences(
+      person.id,
+      DEFAULT_NOTIFICATION_PREFERENCES
+    );
+  }
+}
+
+// Never lets a failed sync fail the action that caused it.
+export async function syncUserSafely(
+  notifications: Notifications,
+  person: NotificationPerson
+): Promise<void> {
+  try {
+    await syncUser(notifications, person);
+  } catch (error) {
+    console.error(`[notifications] syncing user ${person.id} failed`, error);
+  }
+}
+
+// The person's full preference set; anything never set shows its default.
+export async function getPreferences(
+  notifications: Notifications,
+  userId: number
+): Promise<NotificationPreferences> {
+  const stored = (await notifications.readPreferences(userId)) ?? {};
+  const preferences = { ...DEFAULT_NOTIFICATION_PREFERENCES };
+  for (const category of Object.keys(preferences) as NotificationCategory[]) {
+    preferences[category] = { ...preferences[category], ...stored[category] };
+  }
+  return preferences;
+}
+
+// Turns one category × channel on or off. Writing replaces the whole stored
+// set, so read it first and merge the one change in. A person with no set yet
+// starts from the defaults, so the change doesn't skip them.
+export async function setPreference(
+  notifications: Notifications,
+  userId: number,
+  category: NotificationCategory,
+  channel: NotificationChannel,
+  enabled: boolean
+): Promise<void> {
+  const stored: StoredPreferences =
+    (await notifications.readPreferences(userId)) ??
+    DEFAULT_NOTIFICATION_PREFERENCES;
+  await notifications.writePreferences(userId, {
+    ...stored,
+    [category]: { ...stored[category], [channel]: enabled },
+  });
 }
 
 // Vite doesn't put non-VITE_ .env values on process.env, so load them here.

@@ -1,4 +1,8 @@
-import type { NotificationKind } from "~/lib/notifications";
+import type {
+  NotificationCategory,
+  NotificationChannel,
+  NotificationKind,
+} from "~/lib/notifications";
 
 // How each Notification kind maps onto Knock. Shared by the Knock adapters
 // (server and browser) and `scripts/knock-workflows.ts`, which creates them.
@@ -47,6 +51,21 @@ export const KNOCK_WORKFLOWS: Record<
     name: "Discussion Reply",
     category: "discussion-replies",
   },
+};
+
+// Knock's key for each preference category; the workflows above name them.
+export const KNOCK_CATEGORIES: Record<NotificationCategory, string> = {
+  "refund-request-updates": "refunds",
+  "open-refund-requests": "refund-requests",
+  "seat-claims": "seats",
+  enrollments: "enrollments",
+  "discussion-questions": "discussion-questions",
+  "discussion-replies": "discussion-replies",
+};
+
+// Knock stores preferences per channel type.
+export const KNOCK_CHANNEL_TYPES: Record<NotificationChannel, "in_app_feed"> = {
+  feed: "in_app_feed",
 };
 
 export const KNOCK_FEED_CHANNEL_KEY = "sw-factories-course-cadence";
