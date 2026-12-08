@@ -1,4 +1,11 @@
 import { Outlet } from "react-router";
+import { useState } from "react";
+import { identifyUser, knockPublicConfig, recipientId, signUserToken } from "~/lib/knock-prototype.server";
+import { NotificationFeedProvider } from "~/components/notification-feed-prototype/feed";
+import { VariantABell } from "~/components/notification-feed-prototype/variant-a-bell";
+import { VariantBDrawer, VariantBNavItem } from "~/components/notification-feed-prototype/variant-b-drawer";
+import { VariantCNavItem, VariantCToasts } from "~/components/notification-feed-prototype/variant-c-inbox";
+import { PrototypeSwitcher, usePrototypeVariant } from "~/components/notification-feed-prototype/switcher";
 import type { Route } from "./+types/layout.app";
 import { Sidebar } from "~/components/sidebar";
 import { DevUI } from "~/components/dev-ui";
@@ -171,6 +178,9 @@ function getRecentlyProgressedCourses(userId: number, limit: number = 3) {
     .all();
 }
 
+// PROTOTYPE (#16): identify each recipient with Knock once per server process.
+const identified = new Set<number>();
+
 export async function loader({ request }: Route.LoaderArgs) {
   const users = getAllUsers();
   const currentUserId = await getCurrentUserId(request);
@@ -198,7 +208,18 @@ export async function loader({ request }: Route.LoaderArgs) {
       })
     : [];
 
+  let knock = null;
+  if (currentUser) {
+    if (!identified.has(currentUser.id)) {
+      await identifyUser(currentUser);
+      identified.add(currentUser.id);
+    }
+    const recipient = recipientId(currentUser.id);
+    knock = { ...knockPublicConfig(), recipient, userToken: signUserToken(recipient) };
+  }
+
   return {
+    knock,
     users: users.map((u) => ({ id: u.id, name: u.name, role: u.role })),
     currentUser: currentUser
       ? {
@@ -225,14 +246,26 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
     countryTierInfo,
     countries,
     isTeamAdmin: userIsTeamAdmin,
+    knock,
   } = loaderData;
+  const variant = usePrototypeVariant();
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   return (
+    <NotificationFeedProvider config={knock}>
     <div className="flex h-screen overflow-hidden">
       <Sidebar
         currentUser={currentUser}
         recentCourses={recentCourses}
         isTeamAdmin={userIsTeamAdmin}
+        headerSlot={variant === "A" ? <VariantABell /> : null}
+        navSlot={
+          variant === "B" ? (
+            <VariantBNavItem onOpen={() => setDrawerOpen(true)} />
+          ) : variant === "C" ? (
+            <VariantCNavItem />
+          ) : null
+        }
       />
       <main className="flex-1 overflow-y-auto">
         <Outlet />
@@ -245,6 +278,10 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
         countries={countries}
       />
       <Toaster position="bottom-right" richColors closeButton />
+      {variant === "B" && <VariantBDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />}
+      {variant === "C" && <VariantCToasts />}
+      <PrototypeSwitcher current={variant} />
     </div>
+    </NotificationFeedProvider>
   );
 }

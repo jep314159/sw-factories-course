@@ -12,9 +12,35 @@ const workflows = {
     categories: ["enrollments"],
     body: "**{{ data.actor_name }}** enrolled in {{ data.course_title }}",
   },
+  // Added for "What does the Notification Feed look like in Cadence?" (#16)
+  "discussion-question": {
+    name: "Discussion question",
+    categories: ["discussion-questions"],
+    body: '**{{ data.actor_name }}** asked "{{ data.question_title }}" in {{ data.course_title }}',
+  },
+  "refund-approved": {
+    name: "Refund approved",
+    categories: ["refunds"],
+    body: "Your refund for {{ data.course_title }} ({{ data.amount }}) was approved",
+  },
+  "refund-declined": {
+    name: "Refund declined",
+    categories: ["refunds"],
+    body: "Your refund for {{ data.course_title }} was declined",
+  },
+  "refund-request-opened": {
+    name: "New refund request",
+    categories: ["refund-requests"],
+    body: "**{{ data.actor_name }}** requested a refund for {{ data.course_title }}",
+  },
+  "seat-claimed": {
+    name: "Seat claimed",
+    categories: ["seats"],
+    body: "**{{ data.actor_name }}** claimed a seat in {{ data.course_title }}",
+  },
 };
 const H = { Authorization: `Bearer ${process.env.KNOCK_SERVICE_TOKEN}`, "Content-Type": "application/json" };
-for (const category of Object.values(workflows).flatMap((w) => w.categories)) {
+for (const category of new Set(Object.values(workflows).flatMap((w) => w.categories))) {
   const r = await fetch(`https://control.knock.app/v1/preference_categories/${category}`, { method: "PUT", headers: H });
   console.log("category", category, r.status);
 }
