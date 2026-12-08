@@ -35,6 +35,9 @@ export type NotificationTrigger = {
 
 export interface Notifications {
   trigger(notification: NotificationTrigger): Promise<void>;
+  // Removes from every feed the Notifications triggered with this `commentId`
+  // in their data.
+  archiveForComment(commentId: number): Promise<void>;
   // A token that lets the browser read this person's Notification Feed, or
   // null when there is no feed to read (no vendor configured).
   signUserToken(userId: number): Promise<string | null>;
@@ -49,6 +52,11 @@ export function noopNotifications(
         `[notifications] no Knock key; skipped ${notification.kind} to ${notification.recipients
           .map((r) => r.id)
           .join(", ")} (${notification.idempotencyKey})`
+      );
+    },
+    async archiveForComment(commentId) {
+      log(
+        `[notifications] no Knock key; skipped archiving for comment ${commentId}`
       );
     },
     async signUserToken() {
@@ -68,6 +76,21 @@ export async function triggerSafely(
   } catch (error) {
     console.error(
       `[notifications] ${notification.kind} failed (${notification.idempotencyKey})`,
+      error
+    );
+  }
+}
+
+// Never lets an archive failure fail the comment deletion that caused it.
+export async function archiveForCommentSafely(
+  notifications: Notifications,
+  commentId: number
+): Promise<void> {
+  try {
+    await notifications.archiveForComment(commentId);
+  } catch (error) {
+    console.error(
+      `[notifications] archiving for comment ${commentId} failed`,
       error
     );
   }
