@@ -263,6 +263,131 @@ describe("Discussion Reply Notification", () => {
   });
 });
 
+describe("Discussion Question Notification", () => {
+  it("goes to the Instructor, from the Student who asked, keyed by the question", async () => {
+    const question = await createComment(
+      db,
+      notifications,
+      base.user.id,
+      lessonId,
+      null,
+      "How do closures work?",
+      NOW
+    );
+
+    const questionNotifications = notifications.triggers.filter(
+      (t) => t.kind === "discussion-question"
+    );
+    expect(questionNotifications).toHaveLength(1);
+    const [notification] = questionNotifications;
+    expect(notification.recipients.map((r) => r.id)).toEqual([
+      base.instructor.id,
+    ]);
+    expect(notification.actor?.id).toBe(base.user.id);
+    expect(notification.idempotencyKey).toBe(
+      `discussion-question:${question.id}`
+    );
+    expect(notification.data).toMatchObject({
+      commentId: question.id,
+      lessonTitle: "Lesson 1",
+      snippet: "How do closures work?",
+      url: `/courses/test-course/lessons/${lessonId}#comment-${question.id}`,
+    });
+  });
+
+  it("goes to the Instructor when a Platform Admin asks", async () => {
+    const admin = db
+      .insert(schema.users)
+      .values({
+        name: "Admin",
+        email: "admin@example.com",
+        role: schema.UserRole.Admin,
+      })
+      .returning()
+      .get();
+
+    await createComment(
+      db,
+      notifications,
+      admin.id,
+      lessonId,
+      null,
+      "Is this still current?",
+      NOW
+    );
+
+    const questionNotifications = notifications.triggers.filter(
+      (t) => t.kind === "discussion-question"
+    );
+    expect(
+      questionNotifications.map((t) => t.recipients.map((r) => r.id))
+    ).toEqual([[base.instructor.id]]);
+    expect(questionNotifications[0].actor?.id).toBe(admin.id);
+  });
+
+  it("is not sent when the Instructor asks", async () => {
+    await createComment(
+      db,
+      notifications,
+      base.instructor.id,
+      lessonId,
+      null,
+      "Pinned: ask here.",
+      NOW
+    );
+
+    expect(notifications.triggers).toEqual([]);
+  });
+
+  it("is not sent for a Discussion Reply", async () => {
+    const question = await createComment(
+      db,
+      notifications,
+      base.instructor.id,
+      lessonId,
+      null,
+      "Pinned: ask here.",
+      NOW
+    );
+
+    await createComment(
+      db,
+      notifications,
+      base.user.id,
+      lessonId,
+      question.id,
+      "Thanks!",
+      NOW
+    );
+
+    expect(
+      notifications.triggers.filter((t) => t.kind === "discussion-question")
+    ).toEqual([]);
+  });
+
+  it("does not fail the question when sending fails, and the question stays saved", async () => {
+    const failing = fakeNotifications({ failWith: new Error("Knock is down") });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const question = await createComment(
+      db,
+      failing,
+      base.user.id,
+      lessonId,
+      null,
+      "Why?",
+      NOW
+    );
+
+    const saved = db
+      .select()
+      .from(schema.comments)
+      .where(eq(schema.comments.id, question.id))
+      .get();
+    expect(saved?.body).toBe("Why?");
+  });
+});
+
 describe("deleteComment", () => {
   const LATER = new Date(2026, 9, 7, 9, 0, 0);
 
@@ -277,7 +402,14 @@ describe("deleteComment", () => {
       NOW
     );
 
-    const deleted = deleteComment(db, question.id, base.user.id, false, LATER);
+    const deleted = await deleteComment(
+      db,
+      notifications,
+      question.id,
+      base.user.id,
+      false,
+      LATER
+    );
 
     expect(deleted).toMatchObject({
       id: question.id,
@@ -297,8 +429,9 @@ describe("deleteComment", () => {
       NOW
     );
 
-    const deleted = deleteComment(
+    const deleted = await deleteComment(
       db,
+      notifications,
       question.id,
       base.instructor.id,
       true,
@@ -319,9 +452,9 @@ describe("deleteComment", () => {
       NOW
     );
 
-    expect(() =>
-      deleteComment(db, question.id, base.user.id, false, LATER)
-    ).toThrow("You can only delete your own comments");
+    await expect(
+      deleteComment(db, notifications, question.id, base.user.id, false, LATER)
+    ).rejects.toThrow("You can only delete your own comments");
   });
 
   it("keeps the first deletion time when deleted twice", async () => {
@@ -334,11 +467,184 @@ describe("deleteComment", () => {
       "Why?",
       NOW
     );
-    deleteComment(db, question.id, base.user.id, false, NOW);
+    await deleteComment(
+      db,
+      notifications,
+      question.id,
+      base.user.id,
+      false,
+      NOW
+    );
 
-    const again = deleteComment(db, question.id, base.user.id, false, LATER);
+    const again = await deleteComment(
+      db,
+      notifications,
+      question.id,
+      base.user.id,
+      false,
+      LATER
+    );
 
     expect(again.deletedAt).toBe(NOW.toISOString());
+  });
+
+  it("archives the Notifications a deleted question caused", async () => {
+    const question = await createComment(
+      db,
+      notifications,
+      base.user.id,
+      lessonId,
+      null,
+      "Why?",
+      NOW
+    );
+
+    await deleteComment(
+      db,
+      notifications,
+      question.id,
+      base.user.id,
+      false,
+      LATER
+    );
+
+    expect(notifications.archives).toEqual([question.id]);
+  });
+
+  it("archives the Notifications a deleted reply caused", async () => {
+    const question = await createComment(
+      db,
+      notifications,
+      base.user.id,
+      lessonId,
+      null,
+      "Why?",
+      NOW
+    );
+    const reply = await createComment(
+      db,
+      notifications,
+      base.instructor.id,
+      lessonId,
+      question.id,
+      "Because.",
+      NOW
+    );
+
+    await deleteComment(
+      db,
+      notifications,
+      reply.id,
+      base.instructor.id,
+      false,
+      LATER
+    );
+
+    expect(notifications.archives).toEqual([reply.id]);
+  });
+
+  it("leaves the reply Notifications under a deleted question alone", async () => {
+    const question = await createComment(
+      db,
+      notifications,
+      base.user.id,
+      lessonId,
+      null,
+      "Why?",
+      NOW
+    );
+    const reply = await createComment(
+      db,
+      notifications,
+      base.instructor.id,
+      lessonId,
+      question.id,
+      "Because.",
+      NOW
+    );
+
+    await deleteComment(
+      db,
+      notifications,
+      question.id,
+      base.user.id,
+      false,
+      LATER
+    );
+
+    expect(notifications.archives).not.toContain(reply.id);
+  });
+
+  it("archives only on the first deletion", async () => {
+    const question = await createComment(
+      db,
+      notifications,
+      base.user.id,
+      lessonId,
+      null,
+      "Why?",
+      NOW
+    );
+    await deleteComment(
+      db,
+      notifications,
+      question.id,
+      base.user.id,
+      false,
+      NOW
+    );
+
+    await deleteComment(
+      db,
+      notifications,
+      question.id,
+      base.user.id,
+      false,
+      LATER
+    );
+
+    expect(notifications.archives).toEqual([question.id]);
+  });
+
+  it("archives nothing when the deletion is refused", async () => {
+    const question = await createComment(
+      db,
+      notifications,
+      base.instructor.id,
+      lessonId,
+      null,
+      "Why?",
+      NOW
+    );
+
+    await expect(
+      deleteComment(db, notifications, question.id, base.user.id, false, LATER)
+    ).rejects.toThrow();
+
+    expect(notifications.archives).toEqual([]);
+  });
+
+  it("does not fail the deletion when archiving fails, and the deletion stays saved", async () => {
+    const question = await createComment(
+      db,
+      notifications,
+      base.user.id,
+      lessonId,
+      null,
+      "Why?",
+      NOW
+    );
+    const failing = fakeNotifications({ failWith: new Error("Knock is down") });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await deleteComment(db, failing, question.id, base.user.id, false, LATER);
+
+    const saved = db
+      .select()
+      .from(schema.comments)
+      .where(eq(schema.comments.id, question.id))
+      .get();
+    expect(saved?.deletedAt).toBe(LATER.toISOString());
   });
 });
 
@@ -367,5 +673,23 @@ describe("updateComment", () => {
       body: "Why not?",
       editedAt: later.toISOString(),
     });
+  });
+
+  it("changes no Notification", async () => {
+    const question = await createComment(
+      db,
+      notifications,
+      base.user.id,
+      lessonId,
+      null,
+      "Why?",
+      NOW
+    );
+    const sentBeforeEdit = [...notifications.triggers];
+
+    updateComment(db, question.id, base.user.id, "Why not?", NOW);
+
+    expect(notifications.triggers).toEqual(sentBeforeEdit);
+    expect(notifications.archives).toEqual([]);
   });
 });
