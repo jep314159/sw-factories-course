@@ -5,6 +5,7 @@ import * as schema from "~/db/schema";
 import { UserRole } from "~/db/schema";
 import { enrollUser, redeemCoupon } from "./enrollments.server";
 import { approveRefundRequest, raiseRefundRequest } from "./refunds.server";
+import { fakeNotifications } from "~/lib/notifications.fake.server";
 
 type TestDb = ReturnType<typeof createTestDb>;
 
@@ -31,9 +32,10 @@ function buyForSelf(userId: number) {
     .get();
 }
 
-function refund(purchaseId: number, buyerId: number) {
-  const raised = raiseRefundRequest(
+async function refund(purchaseId: number, buyerId: number) {
+  const raised = await raiseRefundRequest(
     db,
+    fakeNotifications(),
     purchaseId,
     buyerId,
     "Not for me.",
@@ -49,8 +51,9 @@ function refund(purchaseId: number, buyerId: number) {
     })
     .returning()
     .get();
-  const approved = approveRefundRequest(
+  const approved = await approveRefundRequest(
     db,
+    fakeNotifications(),
     raised.refundRequestId,
     platformAdmin.id,
     null,
@@ -82,10 +85,10 @@ describe("Enrollment from an Individual Purchase", () => {
     });
   });
 
-  it("lets a Lapsed Student enroll again", () => {
+  it("lets a Lapsed Student enroll again", async () => {
     const first = buyForSelf(base.user.id);
     enrollUser(db, base.user.id, base.course.id, NOW);
-    refund(first.id, base.user.id);
+    await refund(first.id, base.user.id);
 
     buyForSelf(base.user.id);
     const again = enrollUser(db, base.user.id, base.course.id, NOW);
@@ -177,11 +180,12 @@ describe("claiming a Seat on a Team Licence", () => {
     });
   });
 
-  it("refuses a Seat on hold while its Team Licence has an Open Refund Request", () => {
+  it("refuses a Seat on hold while its Team Licence has an Open Refund Request", async () => {
     const buyer = addStudent("Tina");
     const { purchase, codes } = buySeats(buyer.id, 2);
-    const raised = raiseRefundRequest(
+    const raised = await raiseRefundRequest(
       db,
+      fakeNotifications(),
       purchase.id,
       buyer.id,
       "Too many.",
@@ -197,10 +201,10 @@ describe("claiming a Seat on a Team Licence", () => {
     expect(getSeat(codes[0])?.redeemedByUserId).toBeNull();
   });
 
-  it("refuses a Seat whose Team Licence was refunded", () => {
+  it("refuses a Seat whose Team Licence was refunded", async () => {
     const buyer = addStudent("Tina");
     const { purchase, codes } = buySeats(buyer.id, 2);
-    refund(purchase.id, buyer.id);
+    await refund(purchase.id, buyer.id);
 
     expect(redeemCoupon(db, codes[0], base.user.id, "", NOW)).toMatchObject({
       ok: false,
@@ -244,10 +248,10 @@ describe("claiming a Seat on a Team Licence", () => {
     expect(redeemCoupon(db, codes[0], base.user.id, "NL", NOW).ok).toBe(true);
   });
 
-  it("lets a Lapsed Student claim a Seat", () => {
+  it("lets a Lapsed Student claim a Seat", async () => {
     const own = buyForSelf(base.user.id);
     enrollUser(db, base.user.id, base.course.id, NOW);
-    refund(own.id, base.user.id);
+    await refund(own.id, base.user.id);
     const { codes } = buySeats(addStudent("Tina").id, 2);
 
     expect(redeemCoupon(db, codes[0], base.user.id, "", NOW)).toMatchObject({
