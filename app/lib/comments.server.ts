@@ -1,12 +1,18 @@
 import { eq } from "drizzle-orm";
-import { comments, courses, lessons, modules } from "~/db/schema";
+import { comments, courses, lessons, modules, users } from "~/db/schema";
 import { MAX_COMMENT_LENGTH, MIN_COMMENT_LENGTH } from "~/lib/comments";
+import {
+  triggerSafely,
+  type NotificationPerson,
+  type Notifications,
+} from "~/lib/notifications.server";
 import type { Db } from "~/lib/refunds.server";
 
 // ─── Comments ───
 // Writing Discussion Questions and Discussion Replies. Every function takes the
 // database first (and `now` where it stamps a time), so tests can hand in an
-// in-memory one. Access checks stay in the routes; these enforce the rules of
+// in-memory one. Functions that send Notifications take the Notifications port
+// right after the database. Access checks stay in the routes; these enforce the rules of
 // the thread itself.
 
 export function getCommentById(db: Db, commentId: number) {
@@ -19,6 +25,7 @@ export function getCourseForLesson(db: Db, lessonId: number) {
       courseId: courses.id,
       courseTitle: courses.title,
       courseSlug: courses.slug,
+      lessonTitle: lessons.title,
       instructorId: courses.instructorId,
     })
     .from(lessons)
@@ -41,9 +48,32 @@ function assertValidBody(body: string) {
   return trimmed;
 }
 
+const SNIPPET_LENGTH = 140;
+
+function snippetOf(body: string) {
+  return body.length > SNIPPET_LENGTH
+    ? `${body.slice(0, SNIPPET_LENGTH - 1)}…`
+    : body;
+}
+
+function getPerson(db: Db, userId: number): NotificationPerson | undefined {
+  return db
+    .select({
+      id: users.id,
+      name: users.name,
+      email: users.email,
+      avatarUrl: users.avatarUrl,
+    })
+    .from(users)
+    .where(eq(users.id, userId))
+    .get();
+}
+
 // A null parentId creates a Discussion Question; otherwise a Discussion Reply.
-export function createComment(
+// A Discussion Reply notifies the question's author, unless they wrote it.
+export async function createComment(
   db: Db,
+  notifications: Notifications,
   userId: number,
   lessonId: number,
   parentId: number | null,
@@ -57,8 +87,8 @@ export function createComment(
     throw new Error("Lesson not found");
   }
 
+  const parent = parentId === null ? null : getCommentById(db, parentId);
   if (parentId !== null) {
-    const parent = getCommentById(db, parentId);
     if (!parent) {
       throw new Error("Parent comment not found");
     }
@@ -70,7 +100,7 @@ export function createComment(
     }
   }
 
-  return db
+  const comment = db
     .insert(comments)
     .values({
       userId,
@@ -81,6 +111,30 @@ export function createComment(
     })
     .returning()
     .get();
+
+  if (parent && parent.userId !== userId) {
+    const questionAuthor = getPerson(db, parent.userId);
+    const replier = getPerson(db, userId);
+    if (questionAuthor && replier) {
+      await triggerSafely(notifications, {
+        kind: "discussion-reply",
+        recipients: [questionAuthor],
+        actor: replier,
+        data: {
+          commentId: comment.id,
+          questionId: parent.id,
+          lessonId,
+          lessonTitle: course.lessonTitle,
+          courseTitle: course.courseTitle,
+          snippet: snippetOf(trimmed),
+          url: `/courses/${course.courseSlug}/lessons/${lessonId}#comment-${comment.id}`,
+        },
+        idempotencyKey: `discussion-reply:${comment.id}`,
+      });
+    }
+  }
+
+  return comment;
 }
 
 export function updateComment(

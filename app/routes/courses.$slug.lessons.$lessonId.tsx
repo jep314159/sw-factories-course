@@ -16,6 +16,7 @@ import {
   getCourseForLesson,
   updateComment,
 } from "~/lib/comments.server";
+import { getNotifications } from "~/lib/notifications.server";
 import { db } from "~/db";
 import {
   categories,
@@ -799,8 +800,9 @@ export async function action({ params, request }: Route.ActionArgs) {
         if (!parsed.success) {
           return { ok: false, error: "Enter a comment before posting." };
         }
-        createComment(
+        await createComment(
           db,
+          getNotifications(),
           currentUserId,
           lessonId,
           parsed.data.parentId ?? null,
