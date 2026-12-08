@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import * as schema from "~/db/schema";
 import { UserRole } from "~/db/schema";
-import { enrollUser, redeemCoupon } from "./enrollments.server";
+import { enrollStudent, claimSeat } from "./enrollments.server";
 import { approveRefundRequest, raiseRefundRequest } from "./refunds.server";
 import { fakeNotifications } from "~/lib/notifications.fake.server";
 
@@ -64,7 +64,7 @@ async function refund(purchaseId: number, buyerId: number) {
 
 describe("Enrollment from an Individual Purchase", () => {
   it("enrolls the Student in the course from now", async () => {
-    const result = await enrollUser(
+    const result = await enrollStudent(
       db,
       fakeNotifications(),
       base.user.id,
@@ -83,7 +83,7 @@ describe("Enrollment from an Individual Purchase", () => {
   });
 
   it("refuses a Student who is already enrolled", async () => {
-    await enrollUser(
+    await enrollStudent(
       db,
       fakeNotifications(),
       base.user.id,
@@ -92,7 +92,7 @@ describe("Enrollment from an Individual Purchase", () => {
     );
 
     expect(
-      await enrollUser(
+      await enrollStudent(
         db,
         fakeNotifications(),
         base.user.id,
@@ -107,7 +107,7 @@ describe("Enrollment from an Individual Purchase", () => {
 
   it("lets a Lapsed Student enroll again", async () => {
     const first = buyForSelf(base.user.id);
-    await enrollUser(
+    await enrollStudent(
       db,
       fakeNotifications(),
       base.user.id,
@@ -117,7 +117,7 @@ describe("Enrollment from an Individual Purchase", () => {
     await refund(first.id, base.user.id);
 
     buyForSelf(base.user.id);
-    const again = await enrollUser(
+    const again = await enrollStudent(
       db,
       fakeNotifications(),
       base.user.id,
@@ -133,7 +133,7 @@ describe("Enrollment from an Individual Purchase", () => {
 
   it("refuses a course that does not exist", async () => {
     expect(
-      await enrollUser(db, fakeNotifications(), base.user.id, 9999, NOW)
+      await enrollStudent(db, fakeNotifications(), base.user.id, 9999, NOW)
     ).toMatchObject({
       ok: false,
       status: 404,
@@ -198,7 +198,7 @@ describe("claiming a Seat on a Team Licence", () => {
     const buyer = addStudent("Tina");
     const { codes } = buySeats(buyer.id, 2);
 
-    const result = await redeemCoupon(
+    const result = await claimSeat(
       db,
       fakeNotifications(),
       codes[0],
@@ -235,7 +235,7 @@ describe("claiming a Seat on a Team Licence", () => {
     if (!raised.ok) throw new Error(raised.error);
 
     expect(
-      await redeemCoupon(
+      await claimSeat(
         db,
         fakeNotifications(),
         codes[0],
@@ -257,7 +257,7 @@ describe("claiming a Seat on a Team Licence", () => {
     await refund(purchase.id, buyer.id);
 
     expect(
-      await redeemCoupon(
+      await claimSeat(
         db,
         fakeNotifications(),
         codes[0],
@@ -275,7 +275,7 @@ describe("claiming a Seat on a Team Licence", () => {
   it("refuses a Seat someone has already claimed", async () => {
     const buyer = addStudent("Tina");
     const { codes } = buySeats(buyer.id, 2);
-    await redeemCoupon(
+    await claimSeat(
       db,
       fakeNotifications(),
       codes[0],
@@ -285,7 +285,7 @@ describe("claiming a Seat on a Team Licence", () => {
     );
 
     expect(
-      await redeemCoupon(
+      await claimSeat(
         db,
         fakeNotifications(),
         codes[0],
@@ -302,7 +302,7 @@ describe("claiming a Seat on a Team Licence", () => {
   it("leaves the Seat unclaimed for a Student who is already enrolled", async () => {
     const buyer = addStudent("Tina");
     const { codes } = buySeats(buyer.id, 2);
-    await enrollUser(
+    await enrollStudent(
       db,
       fakeNotifications(),
       base.user.id,
@@ -311,7 +311,7 @@ describe("claiming a Seat on a Team Licence", () => {
     );
 
     expect(
-      await redeemCoupon(
+      await claimSeat(
         db,
         fakeNotifications(),
         codes[0],
@@ -331,7 +331,7 @@ describe("claiming a Seat on a Team Licence", () => {
     const { codes } = buySeats(buyer.id, 2, "NL");
 
     expect(
-      await redeemCoupon(
+      await claimSeat(
         db,
         fakeNotifications(),
         codes[0],
@@ -346,7 +346,7 @@ describe("claiming a Seat on a Team Licence", () => {
     });
     expect(
       (
-        await redeemCoupon(
+        await claimSeat(
           db,
           fakeNotifications(),
           codes[0],
@@ -360,7 +360,7 @@ describe("claiming a Seat on a Team Licence", () => {
 
   it("lets a Lapsed Student claim a Seat", async () => {
     const own = buyForSelf(base.user.id);
-    await enrollUser(
+    await enrollStudent(
       db,
       fakeNotifications(),
       base.user.id,
@@ -371,7 +371,7 @@ describe("claiming a Seat on a Team Licence", () => {
     const { codes } = buySeats(addStudent("Tina").id, 2);
 
     expect(
-      await redeemCoupon(
+      await claimSeat(
         db,
         fakeNotifications(),
         codes[0],
@@ -392,7 +392,7 @@ describe("Seat claimed Notification", () => {
     const { codes } = buySeats(teamAdmin.id, 2);
     const notifications = fakeNotifications();
 
-    await redeemCoupon(db, notifications, codes[0], teamAdmin.id, "", NOW);
+    await claimSeat(db, notifications, codes[0], teamAdmin.id, "", NOW);
 
     expect(
       notifications.triggers.filter((t) => t.kind === "seat-claimed")
@@ -404,7 +404,7 @@ describe("Seat claimed Notification", () => {
     const { codes } = buySeats(teamAdmin.id, 3);
     const notifications = fakeNotifications();
 
-    const result = await redeemCoupon(
+    const result = await claimSeat(
       db,
       notifications,
       codes[0],
@@ -442,7 +442,7 @@ describe("new Enrollment Notification", () => {
   it("tells the Instructor about an Enrollment from an Individual Purchase", async () => {
     const notifications = fakeNotifications();
 
-    const result = await enrollUser(
+    const result = await enrollStudent(
       db,
       notifications,
       base.user.id,
@@ -469,7 +469,7 @@ describe("new Enrollment Notification", () => {
     const { codes } = buySeats(addStudent("Tina").id, 2);
     const notifications = fakeNotifications();
 
-    const result = await redeemCoupon(
+    const result = await claimSeat(
       db,
       notifications,
       codes[0],
@@ -491,7 +491,7 @@ describe("new Enrollment Notification", () => {
 
   it("tells the Instructor when a Lapsed Student enrolls again", async () => {
     const first = buyForSelf(base.user.id);
-    await enrollUser(
+    await enrollStudent(
       db,
       fakeNotifications(),
       base.user.id,
@@ -502,7 +502,7 @@ describe("new Enrollment Notification", () => {
     buyForSelf(base.user.id);
     const notifications = fakeNotifications();
 
-    await enrollUser(db, notifications, base.user.id, base.course.id, NOW);
+    await enrollStudent(db, notifications, base.user.id, base.course.id, NOW);
 
     expect(enrollmentNotifications(notifications)).toEqual([
       expect.objectContaining({
@@ -515,7 +515,7 @@ describe("new Enrollment Notification", () => {
   it("is not sent when the Instructor enrolls in their own course", async () => {
     const notifications = fakeNotifications();
 
-    await enrollUser(
+    await enrollStudent(
       db,
       notifications,
       base.instructor.id,
@@ -531,7 +531,7 @@ describe("when Notifications fail", () => {
   it("still enrolls the Student after an Individual Purchase", async () => {
     const notifications = fakeNotifications({ failWith: new Error("down") });
 
-    const result = await enrollUser(
+    const result = await enrollStudent(
       db,
       notifications,
       base.user.id,
@@ -541,7 +541,7 @@ describe("when Notifications fail", () => {
 
     expect(result.ok).toBe(true);
     expect(
-      await enrollUser(
+      await enrollStudent(
         db,
         fakeNotifications(),
         base.user.id,
@@ -555,7 +555,7 @@ describe("when Notifications fail", () => {
     const { codes } = buySeats(addStudent("Tina").id, 2);
     const notifications = fakeNotifications({ failWith: new Error("down") });
 
-    const result = await redeemCoupon(
+    const result = await claimSeat(
       db,
       notifications,
       codes[0],

@@ -35,7 +35,7 @@ export type EnrollResult = { ok: true; enrollment: Enrollment } | Failure;
  * Enrolls a Student after an Individual Purchase. A Lapsed Student has no
  * Enrollment, so they can enroll again.
  */
-export async function enrollUser(
+export async function enrollStudent(
   db: Db,
   notifications: Notifications,
   userId: number,
@@ -85,19 +85,19 @@ export function seatUnavailableReason(
   return null;
 }
 
-export type RedeemResult =
+export type ClaimSeatResult =
   { ok: true; enrollment: Enrollment; seat: Seat } | Failure;
 
 /** Claims a Seat on a Team Licence by its code and enrolls the Student. */
-export async function redeemCoupon(
+export async function claimSeat(
   db: Db,
   notifications: Notifications,
   code: string,
   userId: number,
   userCountry: string,
   now: Date
-): Promise<RedeemResult> {
-  const result = db.transaction((tx): RedeemResult => {
+): Promise<ClaimSeatResult> {
+  const result = db.transaction((tx): ClaimSeatResult => {
     const coupon = tx
       .select()
       .from(coupons)

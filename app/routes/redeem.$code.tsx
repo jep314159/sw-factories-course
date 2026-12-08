@@ -7,7 +7,7 @@ import { getCurrentUserId } from "~/lib/session";
 import { resolveCountry } from "~/lib/country.server";
 import { parseParams, parseFormData } from "~/lib/validation";
 import { getSeatAvailability } from "~/lib/refunds.server";
-import { redeemCoupon, seatUnavailableReason } from "~/lib/enrollments.server";
+import { claimSeat, seatUnavailableReason } from "~/lib/enrollments.server";
 import { getNotifications } from "~/lib/notifications.server";
 import { Card, CardContent } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
@@ -118,7 +118,7 @@ export async function action({ params, request }: Route.ActionArgs) {
   }
 
   const userCountry = await resolveCountry(request);
-  const result = await redeemCoupon(
+  const result = await claimSeat(
     db,
     getNotifications(),
     code,
