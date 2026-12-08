@@ -1,6 +1,10 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { coupons, courses, enrollments, purchases, users } from "~/db/schema";
-import { triggerSafely, type Notifications } from "~/lib/notifications.server";
+import {
+  notificationKey,
+  triggerSafely,
+  type Notifications,
+} from "~/lib/notifications.server";
 import {
   getSeatAvailability,
   type SeatAvailability,
@@ -207,7 +211,7 @@ async function notifyEnrollment(
       via,
       url: `/instructor/${course.id}/students`,
     },
-    idempotencyKey: `new-enrollment:${enrollment.id}`,
+    idempotencyKey: notificationKey(db, "new-enrollment", enrollment.id),
   });
 }
 
@@ -256,6 +260,6 @@ async function notifySeatClaimed(
       seatsLeft,
       url: "/team",
     },
-    idempotencyKey: `seat-claimed:${seat.id}`,
+    idempotencyKey: notificationKey(db, "seat-claimed", seat.id),
   });
 }

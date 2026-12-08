@@ -4,6 +4,7 @@ import { createTestDb, seedBaseData } from "~/test/setup";
 import * as schema from "~/db/schema";
 import {
   adminUpdateUser,
+  resetAllUsersNotifications,
   signUp,
   syncAllUsers,
   updateProfile,
@@ -176,5 +177,36 @@ describe("syncAllUsers", () => {
     const failing = fakeNotifications({ failWith: new Error("Knock is down") });
 
     expect(await syncAllUsers(db, failing)).toEqual({ synced: 0, failed: 2 });
+  });
+});
+
+describe("resetAllUsersNotifications", () => {
+  it("overwrites everyone's preferences with the defaults and archives their feeds", async () => {
+    notifications.preferences.set(base.instructor.id, {
+      enrollments: { feed: true },
+      "discussion-replies": { feed: false },
+    });
+
+    await resetAllUsersNotifications(db, notifications);
+
+    for (const userId of [base.user.id, base.instructor.id]) {
+      expect(notifications.preferences.get(userId)).toMatchObject({
+        enrollments: { feed: false },
+        "discussion-replies": { feed: true },
+      });
+    }
+    expect(notifications.feedArchives).toEqual([
+      [base.user.id, base.instructor.id],
+    ]);
+  });
+
+  it("logs a failure instead of throwing", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing = fakeNotifications({ failWith: new Error("Knock is down") });
+
+    await expect(
+      resetAllUsersNotifications(db, failing)
+    ).resolves.toBeUndefined();
+    expect(error).toHaveBeenCalled();
   });
 });

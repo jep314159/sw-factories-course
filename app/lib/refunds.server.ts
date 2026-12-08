@@ -19,6 +19,7 @@ import { formatPrice } from "~/lib/utils";
 import type { Db, Failure } from "~/lib/service.server";
 import { toPerson } from "~/lib/users.server";
 import {
+  notificationKey,
   triggerSafely,
   type NotificationPerson,
   type Notifications,
@@ -415,7 +416,11 @@ export async function raiseRefundRequest(
       courseTitle: course.title,
       amount: purchase.amountPaid,
     },
-    idempotencyKey: `refund-request-confirmation:${refundRequest.id}`,
+    idempotencyKey: notificationKey(
+      db,
+      "refund-request-confirmation",
+      refundRequest.id
+    ),
   });
 
   await triggerSafely(notifications, {
@@ -430,7 +435,11 @@ export async function raiseRefundRequest(
       reason,
       url: "/admin/refunds",
     },
-    idempotencyKey: `open-refund-request:${refundRequest.id}`,
+    idempotencyKey: notificationKey(
+      db,
+      "open-refund-request",
+      refundRequest.id
+    ),
   });
 
   return {
@@ -851,7 +860,7 @@ async function notifyDecision(
       // Where the buyer sees their Refund Requests.
       url: isTeamLicence ? "/team" : "/settings",
     },
-    idempotencyKey: `${kind}:${refundRequestId}`,
+    idempotencyKey: notificationKey(db, kind, refundRequestId),
   });
 }
 
@@ -862,11 +871,7 @@ function buildDecisionEmail(
   decision: RefundStatus.Approved | RefundStatus.Declined,
   note: string | null
 ): Email {
-  const buyer = db
-    .select()
-    .from(users)
-    .where(eq(users.id, purchase.userId))
-    .get();
+  const buyer = db.select().from(users).where(eq(users.id, purchase.userId)).get();
   const course = db
     .select()
     .from(courses)

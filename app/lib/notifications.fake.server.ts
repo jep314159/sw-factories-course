@@ -1,4 +1,5 @@
 import type {
+  CommentRef,
   NotificationPerson,
   Notifications,
   NotificationTrigger,
@@ -6,20 +7,22 @@ import type {
 } from "~/lib/notifications.server";
 
 // In-memory Notifications adapter for tests: records what was triggered, the
-// comment ids whose Notifications were archived, who was identified and each
+// comments whose Notifications were archived, each feed archive, who was identified and each
 // preference write. `preferences` is the stored set per user; seed it to give
 // a user existing preferences.
 export function fakeNotifications(
   options: { failWith?: Error } = {}
 ): Notifications & {
   triggers: NotificationTrigger[];
-  archives: number[];
+  archives: CommentRef[];
+  feedArchives: number[][];
   identified: NotificationPerson[];
   preferences: Map<number, StoredPreferences>;
   preferenceWrites: { userId: number; preferences: StoredPreferences }[];
 } {
   const triggers: NotificationTrigger[] = [];
-  const archives: number[] = [];
+  const archives: CommentRef[] = [];
+  const feedArchives: number[][] = [];
   const identified: NotificationPerson[] = [];
   const preferences = new Map<number, StoredPreferences>();
   const preferenceWrites: {
@@ -29,6 +32,7 @@ export function fakeNotifications(
   return {
     triggers,
     archives,
+    feedArchives,
     identified,
     preferences,
     preferenceWrites,
@@ -49,9 +53,13 @@ export function fakeNotifications(
       if (options.failWith) throw options.failWith;
       triggers.push(notification);
     },
-    async archiveForComment(commentId) {
+    async archiveForComment(comment) {
       if (options.failWith) throw options.failWith;
-      archives.push(commentId);
+      archives.push(comment);
+    },
+    async archiveFeeds(userIds) {
+      if (options.failWith) throw options.failWith;
+      feedArchives.push(userIds);
     },
     async signUserToken(userId) {
       return `fake-token-${userId}`;

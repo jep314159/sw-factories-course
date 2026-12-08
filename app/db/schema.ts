@@ -374,3 +374,10 @@ export const videoWatchEvents = sqliteTable("video_watch_events", {
     .notNull()
     .$defaultFn(() => new Date().toISOString()),
 });
+
+// One row, created by its migration with a random id, so every database (and
+// every reseed) has its own. Vendors shared between databases, like the Knock
+// Development environment, use it to tell their ids apart.
+export const databaseInstance = sqliteTable("database_instance", {
+  id: text("id").primaryKey(),
+});

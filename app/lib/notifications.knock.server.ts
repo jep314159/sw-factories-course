@@ -79,6 +79,7 @@ function hasNoPreferences(set: KnockPreferenceSet) {
 export function knockNotifications(options: {
   secretApiKey: string;
   signingKey: string | null;
+  feedChannelId: string | null;
 }): Notifications {
   const knock = new Knock({ apiKey: options.secretApiKey });
 
@@ -129,11 +130,11 @@ export function knockNotifications(options: {
         channels: existing?.channels ?? null,
       });
     },
-    async archiveForComment(commentId) {
+    async archiveForComment({ instanceId, commentId }) {
       // Trigger data matching is type-sensitive, so commentId stays a number.
       const messageIds: string[] = [];
       for await (const message of knock.messages.list({
-        trigger_data: JSON.stringify({ commentId }),
+        trigger_data: JSON.stringify({ instanceId, commentId }),
         page_size: 50,
       })) {
         messageIds.push(message.id);
@@ -141,6 +142,21 @@ export function knockNotifications(options: {
       for (const messageId of messageIds) {
         await knock.messages.archive(messageId);
       }
+    },
+    async archiveFeeds(userIds) {
+      if (userIds.length === 0) return;
+      if (!options.feedChannelId) {
+        throw new Error("KNOCK_FEED_CHANNEL_ID is not set");
+      }
+      // Runs asynchronously in Knock; older_than spares anything new.
+      await knock.channels.bulk.updateMessageStatus(
+        options.feedChannelId,
+        "archive",
+        {
+          recipient_ids: userIds.map(String),
+          older_than: new Date().toISOString(),
+        }
+      );
     },
     async signUserToken(userId) {
       if (!options.signingKey) return null;

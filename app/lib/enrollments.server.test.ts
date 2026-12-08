@@ -6,6 +6,7 @@ import { UserRole } from "~/db/schema";
 import { enrollStudent, claimSeat } from "./enrollments.server";
 import { approveRefundRequest, raiseRefundRequest } from "./refunds.server";
 import { fakeNotifications } from "~/lib/notifications.fake.server";
+import { getDatabaseInstanceId } from "./database-instance.server";
 
 type TestDb = ReturnType<typeof createTestDb>;
 
@@ -426,7 +427,7 @@ describe("Seat claimed Notification", () => {
           courseTitle: "Test Course",
           seatsLeft: 2,
         }),
-        idempotencyKey: `seat-claimed:${result.seat.id}`,
+        idempotencyKey: `${getDatabaseInstanceId(db)}:seat-claimed:${result.seat.id}`,
       },
     ]);
   });
@@ -460,7 +461,7 @@ describe("new Enrollment Notification", () => {
           courseTitle: "Test Course",
           via: "individual-purchase",
         }),
-        idempotencyKey: `new-enrollment:${result.enrollment.id}`,
+        idempotencyKey: `${getDatabaseInstanceId(db)}:new-enrollment:${result.enrollment.id}`,
       },
     ]);
   });
@@ -484,7 +485,7 @@ describe("new Enrollment Notification", () => {
         recipients: [expect.objectContaining({ id: base.instructor.id })],
         actor: expect.objectContaining({ id: base.user.id }),
         data: expect.objectContaining({ via: "claimed-seat" }),
-        idempotencyKey: `new-enrollment:${result.enrollment.id}`,
+        idempotencyKey: `${getDatabaseInstanceId(db)}:new-enrollment:${result.enrollment.id}`,
       }),
     ]);
   });
