@@ -7,7 +7,7 @@ import {
   type NotificationPerson,
   type Notifications,
 } from "~/lib/notifications.server";
-import type { Db } from "~/lib/refunds.server";
+import type { Db } from "~/lib/service.server";
 
 // ─── Comments ───
 // Writing Discussion Questions and Discussion Replies. Every function takes the

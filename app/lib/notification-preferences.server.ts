@@ -13,7 +13,7 @@ import {
   type Notifications,
 } from "~/lib/notifications.server";
 import { NOTIFICATION_CATEGORIES } from "~/lib/notifications";
-import type { Db } from "~/lib/refunds.server";
+import type { Db } from "~/lib/service.server";
 
 // ─── Notification preference switches ───
 // The switches on the Notifications card in /settings. Which ones a person

@@ -1,7 +1,5 @@
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
-import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { alias } from "drizzle-orm/sqlite-core";
-import * as schema from "~/db/schema";
 import {
   coupons,
   courses,
@@ -18,6 +16,8 @@ import {
   UserRole,
 } from "~/db/schema";
 import { formatPrice } from "~/lib/utils";
+import type { Db, Failure } from "~/lib/service.server";
+import { toPerson } from "~/lib/users.server";
 import {
   triggerSafely,
   type NotificationPerson,
@@ -38,7 +38,6 @@ import {
 // Every function takes the database first, so tests can hand in an in-memory
 // one. Uses positional parameters (project convention).
 
-export type Db = BetterSQLite3Database<typeof schema>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type Queryable = Db | Tx;
 
@@ -265,8 +264,6 @@ function findRuleBreaks(
 
 // ─── Raising a Refund Request ───
 
-export type Failure = { ok: false; status: 400 | 403 | 404 | 409; error: string };
-
 type RefundCheck = { ok: true; purchase: Purchase } | Failure;
 
 /**
@@ -356,15 +353,6 @@ export function getRefundOffer(
 
 // ─── Refund Request Notifications ───
 // Triggered after the write commits; a failure never fails the Refund Request.
-
-export function toPerson(user: typeof users.$inferSelect): NotificationPerson {
-  return {
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    avatarUrl: user.avatarUrl,
-  };
-}
 
 // Asked at trigger time, so promotions and demotions count straight away.
 function getPlatformAdmins(db: Queryable): NotificationPerson[] {

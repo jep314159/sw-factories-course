@@ -6,14 +6,15 @@ import {
   type NotificationPerson,
   type Notifications,
 } from "~/lib/notifications.server";
-import type { Db } from "~/lib/refunds.server";
+import type { Db } from "~/lib/service.server";
 
 // ─── Users ───
 // Creating and editing users. Each change that alters what Notifications show
 // about a person (name, email, avatar) syncs them through the Notifications
 // port after the write. A failed sync is logged and never fails the change.
 
-function toPerson(user: typeof users.$inferSelect): NotificationPerson {
+// The person as Notifications know them.
+export function toPerson(user: typeof users.$inferSelect): NotificationPerson {
   return {
     id: user.id,
     name: user.name,

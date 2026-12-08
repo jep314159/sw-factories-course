@@ -3,11 +3,10 @@ import { coupons, courses, enrollments, purchases, users } from "~/db/schema";
 import { triggerSafely, type Notifications } from "~/lib/notifications.server";
 import {
   getSeatAvailability,
-  toPerson,
-  type Db,
-  type Failure,
   type SeatAvailability,
 } from "~/lib/refunds.server";
+import type { Db, Failure } from "~/lib/service.server";
+import { toPerson } from "~/lib/users.server";
 
 // ─── Enrollments and Seat claims ───
 // The two ways a Student gains an Enrollment: an Individual Purchase, or
