@@ -57,7 +57,15 @@ function toState(state: FeedStoreState): NotificationFeedState {
     unreadCount: state.metadata.unread_count,
     hasMore: state.pageInfo.after !== null,
     loading: state.loading,
+    loadingMore: state.networkStatus === "fetchMore",
   };
+}
+
+// Knock's mutations resolve with the error on a 4xx instead of throwing.
+function reportFailure(action: string, result: unknown) {
+  if (result instanceof Error) {
+    console.error(`[notifications] could not ${action}`, result);
+  }
 }
 
 export function knockNotificationFeed(
@@ -84,6 +92,25 @@ export function knockNotificationFeed(
     close() {
       feed.dispose();
       knock.teardown();
+    },
+    async fetchNextPage() {
+      const { pageInfo, networkStatus } = feed.getState();
+      if (!pageInfo.after) return;
+      if (networkStatus === "loading" || networkStatus === "fetchMore") return;
+      await feed.fetchNextPage();
+    },
+    async markRead(id) {
+      // Only a loaded, unread item: Knock rejects a batch with no ids (422).
+      const item = feed.getState().items.find((item) => item.id === id);
+      if (!item || item.read_at !== null) return;
+      reportFailure("mark read", await feed.markAsRead(item));
+    },
+    // The bulk channel update covers Notifications that haven't loaded yet.
+    async markAllSeen() {
+      reportFailure("mark all seen", await feed.markAllAsSeen());
+    },
+    async markAllRead() {
+      reportFailure("mark all read", await feed.markAllAsRead());
     },
   };
 }
