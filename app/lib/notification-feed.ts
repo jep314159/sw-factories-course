@@ -22,6 +22,7 @@ export type NotificationFeedState = {
   unreadCount: number;
   hasMore: boolean;
   loading: boolean;
+  loadingMore: boolean;
 };
 
 export interface NotificationFeed {
@@ -31,6 +32,13 @@ export interface NotificationFeed {
   // Loads the first page and starts listening for live updates.
   open(): Promise<void>;
   close(): void;
+  // Loads the next, older page; does nothing when there are no more.
+  fetchNextPage(): Promise<void>;
+  markRead(id: string): Promise<void>;
+  // Cover every Notification, loaded or not. Seen is not read: opening the
+  // popover marks all seen, which clears the badge but leaves rows unread.
+  markAllSeen(): Promise<void>;
+  markAllRead(): Promise<void>;
 }
 
 // What the server hands the browser to open a feed (see the app loader).
@@ -47,6 +55,7 @@ export const EMPTY_FEED_STATE: NotificationFeedState = {
   unreadCount: 0,
   hasMore: false,
   loading: false,
+  loadingMore: false,
 };
 
 export function emptyNotificationFeed(): NotificationFeed {
@@ -55,5 +64,24 @@ export function emptyNotificationFeed(): NotificationFeed {
     subscribe: () => () => {},
     open: async () => {},
     close: () => {},
+    fetchNextPage: async () => {},
+    markRead: async () => {},
+    markAllSeen: async () => {},
+    markAllRead: async () => {},
   };
+}
+
+// Clicking a row marks it read and returns where to go: the most specific
+// place there is, or null when the Notification has nowhere to go.
+export function openNotification(
+  feed: NotificationFeed,
+  notification: FeedNotification
+): string | null {
+  if (notification.readAt === null) {
+    feed.markRead(notification.id).catch((error) => {
+      console.error("[notifications] could not mark read", error);
+    });
+  }
+  const url = notification.data.url;
+  return typeof url === "string" && url !== "" ? url : null;
 }
