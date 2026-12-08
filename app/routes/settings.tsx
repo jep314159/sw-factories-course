@@ -72,6 +72,8 @@ const SWITCH_LABELS: Record<
   },
 };
 
+const PREFERENCE_SAVE_FAILED = "Couldn't save that setting. Please try again.";
+
 export function meta() {
   return [
     { title: "Settings — Cadence" },
@@ -166,10 +168,7 @@ export async function action({ request }: Route.ActionArgs) {
         `[notifications] could not save ${category} for user ${currentUser.id}`,
         error
       );
-      return data(
-        { preferenceError: "Couldn't save that setting. Please try again." },
-        { status: 502 }
-      );
+      throw data(PREFERENCE_SAVE_FAILED, { status: 502 });
     }
     return { preferenceSaved: true };
   }
@@ -181,6 +180,19 @@ export async function action({ request }: Route.ActionArgs) {
     bio: bio || null,
   });
   return { success: true };
+}
+
+// A failed preference save stays on the page: the switch flips back and a
+// toast explains, instead of the error boundary replacing the settings.
+export async function clientAction({ serverAction }: Route.ClientActionArgs) {
+  try {
+    return await serverAction();
+  } catch (error) {
+    if (isRouteErrorResponse(error) && error.data === PREFERENCE_SAVE_FAILED) {
+      return { preferenceError: PREFERENCE_SAVE_FAILED };
+    }
+    throw error;
+  }
 }
 
 export default function Settings({ loaderData }: Route.ComponentProps) {
@@ -360,7 +372,7 @@ function PreferenceSwitchRow({
   category: NotificationCategory;
   enabled: boolean;
 }) {
-  const fetcher = useFetcher<typeof action>({ key: `preference-${category}` });
+  const fetcher = useFetcher<typeof clientAction>({ key: `preference-${category}` });
   const pending = fetcher.formData?.get("enabled");
   const checked = pending === undefined || pending === null
     ? enabled
