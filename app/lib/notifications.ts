@@ -21,6 +21,16 @@ export type NotificationCategory =
   | "discussion-questions"
   | "discussion-replies";
 
+// In the order the settings card lists them.
+export const NOTIFICATION_CATEGORIES = [
+  "refund-request-updates",
+  "open-refund-requests",
+  "seat-claims",
+  "enrollments",
+  "discussion-questions",
+  "discussion-replies",
+] as const satisfies readonly NotificationCategory[];
+
 // Only the feed exists in v1; email can join as a new channel.
 export type NotificationChannel = "feed";
 
