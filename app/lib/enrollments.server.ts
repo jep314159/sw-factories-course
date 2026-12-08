@@ -1,7 +1,9 @@
-import { and, eq } from "drizzle-orm";
-import { coupons, courses, enrollments, purchases } from "~/db/schema";
+import { and, eq, isNull } from "drizzle-orm";
+import { coupons, courses, enrollments, purchases, users } from "~/db/schema";
+import { triggerSafely, type Notifications } from "~/lib/notifications.server";
 import {
   getSeatAvailability,
+  toPerson,
   type Db,
   type Failure,
   type SeatAvailability,
@@ -11,6 +13,8 @@ import {
 // The two ways a Student gains an Enrollment: an Individual Purchase, or
 // claiming a Seat on a Team Licence. Every function takes the database first
 // and `now` last, so tests can hand in an in-memory one and a fixed time.
+// Notifications are triggered after the write commits; a failure never fails
+// the Enrollment or the Seat claim.
 
 type Enrollment = typeof enrollments.$inferSelect;
 
@@ -32,12 +36,13 @@ export type EnrollResult = { ok: true; enrollment: Enrollment } | Failure;
  * Enrolls a Student after an Individual Purchase. A Lapsed Student has no
  * Enrollment, so they can enroll again.
  */
-export function enrollUser(
+export async function enrollUser(
   db: Db,
+  notifications: Notifications,
   userId: number,
   courseId: number,
   now: Date
-): EnrollResult {
+): Promise<EnrollResult> {
   if (findEnrollment(db, userId, courseId)) {
     return {
       ok: false,
@@ -61,6 +66,7 @@ export function enrollUser(
     .returning()
     .get();
 
+  await notifyEnrollment(db, notifications, enrollment, "individual-purchase");
   return { ok: true, enrollment };
 }
 
@@ -84,14 +90,15 @@ export type RedeemResult =
   { ok: true; enrollment: Enrollment; seat: Seat } | Failure;
 
 /** Claims a Seat on a Team Licence by its code and enrolls the Student. */
-export function redeemCoupon(
+export async function redeemCoupon(
   db: Db,
+  notifications: Notifications,
   code: string,
   userId: number,
   userCountry: string,
   now: Date
-): RedeemResult {
-  return db.transaction((tx): RedeemResult => {
+): Promise<RedeemResult> {
+  const result = db.transaction((tx): RedeemResult => {
     const coupon = tx
       .select()
       .from(coupons)
@@ -156,5 +163,100 @@ export function redeemCoupon(
       .get();
 
     return { ok: true, enrollment, seat };
+  });
+
+  if (result.ok) {
+    await notifySeatClaimed(db, notifications, result.seat);
+    await notifyEnrollment(
+      db,
+      notifications,
+      result.enrollment,
+      "claimed-seat"
+    );
+  }
+  return result;
+}
+
+function findUser(db: Db, userId: number) {
+  return db.select().from(users).where(eq(users.id, userId)).get();
+}
+
+/** Tells the course's Instructor about a new Enrollment. */
+async function notifyEnrollment(
+  db: Db,
+  notifications: Notifications,
+  enrollment: Enrollment,
+  via: "individual-purchase" | "claimed-seat"
+) {
+  const course = db
+    .select()
+    .from(courses)
+    .where(eq(courses.id, enrollment.courseId))
+    .get();
+  const student = findUser(db, enrollment.userId);
+  const instructor = course && findUser(db, course.instructorId);
+  if (!course || !student || !instructor) return;
+
+  await triggerSafely(notifications, {
+    kind: "new-enrollment",
+    recipients: instructor.id === student.id ? [] : [toPerson(instructor)],
+    actor: toPerson(student),
+    data: {
+      enrollmentId: enrollment.id,
+      courseId: course.id,
+      courseTitle: course.title,
+      via,
+      url: `/instructor/${course.id}/students`,
+    },
+    idempotencyKey: `new-enrollment:${enrollment.id}`,
+  });
+}
+
+/** Tells the Team Admin who claimed a Seat and how many are left. */
+async function notifySeatClaimed(
+  db: Db,
+  notifications: Notifications,
+  seat: Seat
+) {
+  const purchase = db
+    .select()
+    .from(purchases)
+    .where(eq(purchases.id, seat.purchaseId))
+    .get();
+  const course = db
+    .select()
+    .from(courses)
+    .where(eq(courses.id, seat.courseId))
+    .get();
+  const teamAdmin = purchase && findUser(db, purchase.userId);
+  const claimer =
+    seat.redeemedByUserId === null ? null : findUser(db, seat.redeemedByUserId);
+  if (!purchase || !course || !teamAdmin || !claimer) return;
+
+  const seatsLeft = db
+    .select({ id: coupons.id })
+    .from(coupons)
+    .where(
+      and(
+        eq(coupons.purchaseId, purchase.id),
+        isNull(coupons.redeemedByUserId),
+        isNull(coupons.refundedAt)
+      )
+    )
+    .all().length;
+
+  await triggerSafely(notifications, {
+    kind: "seat-claimed",
+    recipients: teamAdmin.id === claimer.id ? [] : [toPerson(teamAdmin)],
+    actor: toPerson(claimer),
+    data: {
+      seatId: seat.id,
+      purchaseId: purchase.id,
+      courseId: course.id,
+      courseTitle: course.title,
+      seatsLeft,
+      url: "/team",
+    },
+    idempotencyKey: `seat-claimed:${seat.id}`,
   });
 }
