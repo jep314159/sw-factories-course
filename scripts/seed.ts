@@ -14,6 +14,8 @@ import {
   QuestionType,
   TeamMemberRole,
 } from "../app/db/schema";
+import { getNotifications } from "../app/lib/notifications.server";
+import { syncAllUsers } from "../app/lib/users.server";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2810,6 +2812,15 @@ This course is still in draft while the cluster examples are rewritten against t
   }
 
   console.log(`Created ${watchEventRows.length} video watch events.`);
+
+  // ─── Notifications ───
+  // Identify every seeded user with the Notifications vendor and give them the
+  // default preferences (no-op without a Knock key).
+
+  const sync = await syncAllUsers(db, getNotifications());
+  console.log(
+    `Synced ${sync.synced} users to Notifications (${sync.failed} failed).`
+  );
 
   // ─── Summary ───
 

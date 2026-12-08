@@ -12,6 +12,33 @@ export type NotificationKind =
   | "discussion-question"
   | "discussion-reply";
 
+// What a person can mute. Each Notification kind belongs to one category.
+export type NotificationCategory =
+  | "refund-request-updates"
+  | "open-refund-requests"
+  | "seat-claims"
+  | "enrollments"
+  | "discussion-questions"
+  | "discussion-replies";
+
+// Only the feed exists in v1; email can join as a new channel.
+export type NotificationChannel = "feed";
+
+// A full preference set: every category × channel, true when it's on.
+export type NotificationPreferences = Record<
+  NotificationCategory,
+  Record<NotificationChannel, boolean>
+>;
+
+export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
+  "refund-request-updates": { feed: true },
+  "open-refund-requests": { feed: true },
+  "seat-claims": { feed: true },
+  enrollments: { feed: false },
+  "discussion-questions": { feed: true },
+  "discussion-replies": { feed: true },
+};
+
 // Flat scalars only: the feed drops nested values, and lookups by trigger data
 // match on type, so ids stay numbers.
 export type NotificationData = Record<string, string | number | boolean | null>;
