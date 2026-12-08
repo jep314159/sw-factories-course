@@ -15,8 +15,14 @@ import {
   videoWatchEvents,
   LessonProgressStatus,
   RefundStatus,
+  UserRole,
 } from "~/db/schema";
 import { formatPrice } from "~/lib/utils";
+import {
+  triggerSafely,
+  type NotificationPerson,
+  type Notifications,
+} from "~/lib/notifications.server";
 import {
   REFUND_COMPLETION_LIMIT,
   REFUND_WATCH_LIMIT_SECONDS,
@@ -348,19 +354,43 @@ export function getRefundOffer(
   };
 }
 
+// ─── Refund Request Notifications ───
+// Triggered after the write commits; a failure never fails the Refund Request.
+
+function toPerson(user: typeof users.$inferSelect): NotificationPerson {
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    avatarUrl: user.avatarUrl,
+  };
+}
+
+// Asked at trigger time, so promotions and demotions count straight away.
+function getPlatformAdmins(db: Queryable): NotificationPerson[] {
+  return db
+    .select()
+    .from(users)
+    .where(eq(users.role, UserRole.Admin))
+    .orderBy(asc(users.id))
+    .all()
+    .map(toPerson);
+}
+
 export type Email = { to: string; subject: string; body: string };
 
 export type RaiseResult =
   | { ok: true; refundRequestId: number; kind: PurchaseKind; email: Email }
   | Failure;
 
-export function raiseRefundRequest(
+export async function raiseRefundRequest(
   db: Db,
+  notifications: Notifications,
   purchaseId: number,
   buyerId: number,
   reason: string,
   now: Date
-): RaiseResult {
+): Promise<RaiseResult> {
   const check = checkRefundRequest(db, purchaseId, buyerId, now);
   if (!check.ok) return check;
 
@@ -386,6 +416,34 @@ export function raiseRefundRequest(
     })
     .returning()
     .get();
+
+  await triggerSafely(notifications, {
+    kind: "refund-request-confirmation",
+    recipients: [toPerson(buyer)],
+    actor: null,
+    data: {
+      refundRequestId: refundRequest.id,
+      purchaseId: purchase.id,
+      courseTitle: course.title,
+      amount: purchase.amountPaid,
+    },
+    idempotencyKey: `refund-request-confirmation:${refundRequest.id}`,
+  });
+
+  await triggerSafely(notifications, {
+    kind: "open-refund-request",
+    recipients: getPlatformAdmins(db).filter((admin) => admin.id !== buyer.id),
+    actor: toPerson(buyer),
+    data: {
+      refundRequestId: refundRequest.id,
+      purchaseId: purchase.id,
+      courseTitle: course.title,
+      amount: purchase.amountPaid,
+      reason,
+      url: "/admin/refunds",
+    },
+    idempotencyKey: `open-refund-request:${refundRequest.id}`,
+  });
 
   return {
     ok: true,
@@ -570,6 +628,8 @@ export function listTeamLicences(db: Queryable, buyerId: number, now: Date) {
 
 export type DecisionResult = { ok: true; email: Email } | Failure;
 
+type Decided = { ok: true; email: Email; purchase: Purchase } | Failure;
+
 function findOpenRefundRequest(
   tx: Queryable,
   refundRequestId: number
@@ -611,14 +671,15 @@ function findOpenRefundRequest(
  * - A Team Licence: its Unclaimed Seats can never be claimed. Refused if any
  *   Seat has been claimed (docs/adr/0003).
  */
-export function approveRefundRequest(
+export async function approveRefundRequest(
   db: Db,
+  notifications: Notifications,
   refundRequestId: number,
   platformAdminId: number,
   note: string | null,
   now: Date
-): DecisionResult {
-  return db.transaction((tx): DecisionResult => {
+): Promise<DecisionResult> {
+  const decided = db.transaction((tx): Decided => {
     const found = findOpenRefundRequest(tx, refundRequestId);
     if (!found.ok) return found;
 
@@ -680,8 +741,21 @@ export function approveRefundRequest(
     return {
       ok: true,
       email: buildDecisionEmail(tx, purchase, RefundStatus.Approved, note),
+      purchase,
     };
   });
+  if (!decided.ok) return decided;
+
+  await notifyDecision(
+    db,
+    notifications,
+    refundRequestId,
+    decided.purchase,
+    platformAdminId,
+    RefundStatus.Approved,
+    note
+  );
+  return { ok: true, email: decided.email };
 }
 
 /**
@@ -689,13 +763,14 @@ export function approveRefundRequest(
  * the buyer may raise a new Refund Request. The note is required: it is how
  * the buyer learns whether another request is worth raising.
  */
-export function declineRefundRequest(
+export async function declineRefundRequest(
   db: Db,
+  notifications: Notifications,
   refundRequestId: number,
   platformAdminId: number,
   note: string,
   now: Date
-): DecisionResult {
+): Promise<DecisionResult> {
   const trimmedNote = note.trim();
 
   if (trimmedNote.length === 0) {
@@ -706,7 +781,7 @@ export function declineRefundRequest(
     };
   }
 
-  return db.transaction((tx): DecisionResult => {
+  const decided = db.transaction((tx): Decided => {
     const found = findOpenRefundRequest(tx, refundRequestId);
     if (!found.ok) return found;
 
@@ -728,7 +803,67 @@ export function declineRefundRequest(
         RefundStatus.Declined,
         trimmedNote
       ),
+      purchase: found.purchase,
     };
+  });
+  if (!decided.ok) return decided;
+
+  await notifyDecision(
+    db,
+    notifications,
+    refundRequestId,
+    decided.purchase,
+    platformAdminId,
+    RefundStatus.Declined,
+    trimmedNote
+  );
+  return { ok: true, email: decided.email };
+}
+
+/** The Notification the buyer gets once their Refund Request is decided. */
+async function notifyDecision(
+  db: Db,
+  notifications: Notifications,
+  refundRequestId: number,
+  purchase: Purchase,
+  platformAdminId: number,
+  decision: RefundStatus.Approved | RefundStatus.Declined,
+  note: string | null
+) {
+  const buyer = db.select().from(users).where(eq(users.id, purchase.userId)).get();
+  const platformAdmin = db
+    .select()
+    .from(users)
+    .where(eq(users.id, platformAdminId))
+    .get();
+  const course = db
+    .select()
+    .from(courses)
+    .where(eq(courses.id, purchase.courseId))
+    .get();
+  if (!buyer || !course) return;
+
+  const kind =
+    decision === RefundStatus.Approved
+      ? "refund-request-approved"
+      : "refund-request-declined";
+  const isTeamLicence = kindOf(getSeats(db, purchase.id)) === "team_licence";
+
+  await triggerSafely(notifications, {
+    kind,
+    recipients: [toPerson(buyer)],
+    actor: platformAdmin ? toPerson(platformAdmin) : null,
+    data: {
+      refundRequestId,
+      purchaseId: purchase.id,
+      courseTitle: course.title,
+      amount: purchase.amountPaid,
+      purchasedAt: purchase.createdAt,
+      decisionNote: note,
+      // Where the buyer sees their Refund Requests.
+      url: isTeamLicence ? "/team" : "/settings",
+    },
+    idempotencyKey: `${kind}:${refundRequestId}`,
   });
 }
 
