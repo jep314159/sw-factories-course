@@ -15,6 +15,7 @@ import {
   raiseRefundRequest,
 } from "./refunds.server";
 import { fakeNotifications } from "~/lib/notifications.fake.server";
+import { getDatabaseInstanceId } from "./database-instance.server";
 
 type TestDb = ReturnType<typeof createTestDb>;
 
@@ -255,7 +256,7 @@ describe("Refund Request Notifications", () => {
     expect(confirmation).toMatchObject({
       actor: null,
       data: { refundRequestId: id, courseTitle: "Test Course", amount: 7900 },
-      idempotencyKey: `refund-request-confirmation:${id}`,
+      idempotencyKey: `${getDatabaseInstanceId(db)}:refund-request-confirmation:${id}`,
     });
     expect(ids(confirmation?.recipients ?? [])).toEqual([base.user.id]);
   });
@@ -291,7 +292,7 @@ describe("Refund Request Notifications", () => {
         reason: "It was not what I expected.",
         url: "/admin/refunds",
       },
-      idempotencyKey: `open-refund-request:${id}`,
+      idempotencyKey: `${getDatabaseInstanceId(db)}:open-refund-request:${id}`,
     });
     expect(ids(opened?.recipients ?? []).sort()).toEqual(
       [platformAdmin.id, promoted.id].sort()
@@ -325,7 +326,7 @@ describe("Refund Request Notifications", () => {
         decisionNote: "Sorry it didn't work out.",
         url: "/settings",
       },
-      idempotencyKey: `refund-request-approved:${id}`,
+      idempotencyKey: `${getDatabaseInstanceId(db)}:refund-request-approved:${id}`,
     });
     expect(ids(approved?.recipients ?? [])).toEqual([base.user.id]);
   });
@@ -369,7 +370,7 @@ describe("Refund Request Notifications", () => {
         decisionNote: "You finished the course.",
         url: "/settings",
       },
-      idempotencyKey: `refund-request-declined:${id}`,
+      idempotencyKey: `${getDatabaseInstanceId(db)}:refund-request-declined:${id}`,
     });
     expect(ids(declined?.recipients ?? [])).toEqual([base.user.id]);
   });

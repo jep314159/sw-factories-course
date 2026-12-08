@@ -4,6 +4,7 @@ import { createTestDb, seedBaseData } from "~/test/setup";
 import * as schema from "~/db/schema";
 import { createComment, deleteComment, updateComment } from "./comments.server";
 import { fakeNotifications } from "./notifications.fake.server";
+import { getDatabaseInstanceId } from "./database-instance.server";
 
 type TestDb = ReturnType<typeof createTestDb>;
 
@@ -151,8 +152,11 @@ describe("Discussion Reply Notification", () => {
     const [notification] = replyNotifications;
     expect(notification.recipients.map((r) => r.id)).toEqual([base.user.id]);
     expect(notification.actor?.id).toBe(base.instructor.id);
-    expect(notification.idempotencyKey).toBe(`discussion-reply:${reply.id}`);
+    expect(notification.idempotencyKey).toBe(
+      `${getDatabaseInstanceId(db)}:discussion-reply:${reply.id}`
+    );
     expect(notification.data).toMatchObject({
+      instanceId: getDatabaseInstanceId(db),
       commentId: reply.id,
       lessonTitle: "Lesson 1",
       snippet: "They capture their scope.",
@@ -285,9 +289,10 @@ describe("Discussion Question Notification", () => {
     ]);
     expect(notification.actor?.id).toBe(base.user.id);
     expect(notification.idempotencyKey).toBe(
-      `discussion-question:${question.id}`
+      `${getDatabaseInstanceId(db)}:discussion-question:${question.id}`
     );
     expect(notification.data).toMatchObject({
+      instanceId: getDatabaseInstanceId(db),
       commentId: question.id,
       lessonTitle: "Lesson 1",
       snippet: "How do closures work?",
@@ -508,7 +513,9 @@ describe("deleteComment", () => {
       LATER
     );
 
-    expect(notifications.archives).toEqual([question.id]);
+    expect(notifications.archives).toEqual([
+      { instanceId: getDatabaseInstanceId(db), commentId: question.id },
+    ]);
   });
 
   it("archives the Notifications a deleted reply caused", async () => {
@@ -540,7 +547,9 @@ describe("deleteComment", () => {
       LATER
     );
 
-    expect(notifications.archives).toEqual([reply.id]);
+    expect(notifications.archives).toEqual([
+      { instanceId: getDatabaseInstanceId(db), commentId: reply.id },
+    ]);
   });
 
   it("leaves the reply Notifications under a deleted question alone", async () => {
@@ -572,7 +581,9 @@ describe("deleteComment", () => {
       LATER
     );
 
-    expect(notifications.archives).not.toContain(reply.id);
+    expect(notifications.archives.map((a) => a.commentId)).not.toContain(
+      reply.id
+    );
   });
 
   it("archives only on the first deletion", async () => {
@@ -603,7 +614,9 @@ describe("deleteComment", () => {
       LATER
     );
 
-    expect(notifications.archives).toEqual([question.id]);
+    expect(notifications.archives).toEqual([
+      { instanceId: getDatabaseInstanceId(db), commentId: question.id },
+    ]);
   });
 
   it("archives nothing when the deletion is refused", async () => {

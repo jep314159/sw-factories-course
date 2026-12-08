@@ -1,19 +1,21 @@
 import { eq } from "drizzle-orm";
 import { UserRole, users } from "~/db/schema";
+import { DEFAULT_NOTIFICATION_PREFERENCES } from "~/lib/notifications";
 import {
   syncUser,
   syncUserSafely,
   type NotificationPerson,
   type Notifications,
 } from "~/lib/notifications.server";
-import type { Db } from "~/lib/refunds.server";
+import type { Db } from "~/lib/service.server";
 
 // ─── Users ───
 // Creating and editing users. Each change that alters what Notifications show
 // about a person (name, email, avatar) syncs them through the Notifications
 // port after the write. A failed sync is logged and never fails the change.
 
-function toPerson(user: typeof users.$inferSelect): NotificationPerson {
+// The person as Notifications know them.
+export function toPerson(user: typeof users.$inferSelect): NotificationPerson {
   return {
     id: user.id,
     name: user.name,
@@ -98,4 +100,41 @@ export async function syncAllUsers(
     }
   }
   return { synced, failed };
+}
+
+// Seed only. A reseed restarts user ids while the vendor keeps the old users'
+// preferences and feeds, so a new user would inherit the old user's with the
+// same id. Overwrites everyone's preferences with the defaults and archives
+// their feeds; failures are logged, never thrown.
+export async function resetAllUsersNotifications(
+  db: Db,
+  notifications: Notifications
+): Promise<void> {
+  const userIds = db
+    .select({ id: users.id })
+    .from(users)
+    .orderBy(users.id)
+    .all()
+    .map((user) => user.id);
+  for (const userId of userIds) {
+    try {
+      await notifications.writePreferences(
+        userId,
+        DEFAULT_NOTIFICATION_PREFERENCES
+      );
+    } catch (error) {
+      console.error(
+        `[notifications] resetting preferences for user ${userId} failed`,
+        error
+      );
+    }
+  }
+  try {
+    await notifications.archiveFeeds(userIds);
+  } catch (error) {
+    console.error(
+      "[notifications] archiving the seeded users' feeds failed",
+      error
+    );
+  }
 }

@@ -38,7 +38,7 @@ import { formatDuration, formatPrice } from "~/lib/utils";
 import { resolveCountry } from "~/lib/country.server";
 import { calculatePppPrice, getCountryTierInfo, COUNTRIES } from "~/lib/ppp";
 import { parseFormData, parseParams } from "~/lib/validation";
-import { enrollUser } from "~/lib/enrollments.server";
+import { enrollStudent } from "~/lib/enrollments.server";
 import { getNotifications } from "~/lib/notifications.server";
 
 function getCourseBySlug(slug: string) {
@@ -335,7 +335,7 @@ export async function action({ params, request }: Route.ActionArgs) {
       throw redirect(`/courses/${slug}`);
     }
     createPurchase(currentUserId, course.id, pppPrice, country);
-    const enrolled = await enrollUser(
+    const enrolled = await enrollStudent(
       db,
       getNotifications(),
       currentUserId,

@@ -15,7 +15,10 @@ import {
   TeamMemberRole,
 } from "../app/db/schema";
 import { getNotifications } from "../app/lib/notifications.server";
-import { syncAllUsers } from "../app/lib/users.server";
+import {
+  resetAllUsersNotifications,
+  syncAllUsers,
+} from "../app/lib/users.server";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -67,6 +70,7 @@ async function seed() {
 
   // Drop and recreate tables for a clean seed
   sqlite.exec(`
+    DROP TABLE IF EXISTS database_instance;
     DROP TABLE IF EXISTS comments;
     DROP TABLE IF EXISTS course_ratings;
     DROP TABLE IF EXISTS video_watch_events;
@@ -2814,13 +2818,18 @@ This course is still in draft while the cluster examples are rewritten against t
   console.log(`Created ${watchEventRows.length} video watch events.`);
 
   // ─── Notifications ───
-  // Identify every seeded user with the Notifications vendor and give them the
-  // default preferences (no-op without a Knock key).
+  // Identify every seeded user with the Notifications vendor, then reset their
+  // preferences to the defaults and archive their feeds: ids restart on reseed
+  // while Knock Development is shared, so seeded user N mustn't inherit the old
+  // user N's. No-op without a Knock key.
 
-  const sync = await syncAllUsers(db, getNotifications());
+  const notifications = getNotifications();
+  const sync = await syncAllUsers(db, notifications);
   console.log(
     `Synced ${sync.synced} users to Notifications (${sync.failed} failed).`
   );
+  await resetAllUsersNotifications(db, notifications);
+  console.log("Reset seeded users' Notification preferences and feeds.");
 
   // ─── Summary ───
 

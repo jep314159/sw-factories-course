@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import {
+  courses,
   purchases,
   teamMembers,
   TeamMemberRole,
@@ -13,7 +14,7 @@ import {
   type Notifications,
 } from "~/lib/notifications.server";
 import { NOTIFICATION_CATEGORIES } from "~/lib/notifications";
-import type { Db } from "~/lib/refunds.server";
+import type { Db } from "~/lib/service.server";
 
 // ─── Notification preference switches ───
 // The switches on the Notifications card in /settings. Which ones a person
@@ -43,7 +44,11 @@ function shownCategories(db: Db, userId: number): NotificationCategory[] {
       )
     )
     .get();
-  const isInstructor = user.role === UserRole.Instructor;
+  const isInstructor = !!db
+    .select({ id: courses.id })
+    .from(courses)
+    .where(eq(courses.instructorId, userId))
+    .get();
   const shown: Record<NotificationCategory, boolean> = {
     "refund-request-updates": hasPurchase,
     "open-refund-requests": user.role === UserRole.Admin,

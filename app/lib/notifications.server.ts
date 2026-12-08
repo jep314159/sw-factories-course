@@ -9,6 +9,8 @@ import {
   type NotificationPreferences,
 } from "~/lib/notifications";
 import { knockNotifications } from "~/lib/notifications.knock.server";
+import { getDatabaseInstanceId } from "~/lib/database-instance.server";
+import type { Db } from "~/lib/service.server";
 
 export type { NotificationData, NotificationKind };
 export type {
@@ -41,15 +43,32 @@ export type NotificationTrigger = {
   // null for Notifications that come from Cadence itself.
   actor: NotificationPerson | null;
   data: NotificationData;
-  // One per domain event, e.g. `discussion-reply:<commentId>`.
+  // One per domain event; see `notificationKey`.
   idempotencyKey: string;
 };
 
+// The comment whose Notifications to archive. Comment ids restart when the
+// database is reseeded, so the database instance id tells them apart.
+export type CommentRef = { instanceId: string; commentId: number };
+
+// The idempotency key for one domain event, e.g.
+// `<instanceId>:discussion-reply:<commentId>`. The database instance id keeps
+// keys from a reseeded database apart from the old one's in a shared vendor.
+export function notificationKey(
+  db: Db,
+  kind: NotificationKind,
+  eventId: number
+): string {
+  return `${getDatabaseInstanceId(db)}:${kind}:${eventId}`;
+}
+
 export interface Notifications {
   trigger(notification: NotificationTrigger): Promise<void>;
-  // Removes from every feed the Notifications triggered with this `commentId`
-  // in their data.
-  archiveForComment(commentId: number): Promise<void>;
+  // Removes from every feed the Notifications triggered with this
+  // `instanceId` and `commentId` in their data.
+  archiveForComment(comment: CommentRef): Promise<void>;
+  // Archives every Notification already in these people's feeds.
+  archiveFeeds(userIds: number[]): Promise<void>;
   // A token that lets the browser read this person's Notification Feed, or
   // null when there is no feed to read (no vendor configured).
   signUserToken(userId: number): Promise<string | null>;
@@ -77,9 +96,14 @@ export function noopNotifications(
           .join(", ")} (${notification.idempotencyKey})`
       );
     },
-    async archiveForComment(commentId) {
+    async archiveForComment({ commentId }) {
       log(
         `[notifications] no Knock key; skipped archiving for comment ${commentId}`
+      );
+    },
+    async archiveFeeds(userIds) {
+      log(
+        `[notifications] no Knock key; skipped archiving the feeds of ${userIds.length} users`
       );
     },
     async signUserToken() {
@@ -176,13 +200,13 @@ export async function setPreference(
 // Never lets an archive failure fail the comment deletion that caused it.
 export async function archiveForCommentSafely(
   notifications: Notifications,
-  commentId: number
+  comment: CommentRef
 ): Promise<void> {
   try {
-    await notifications.archiveForComment(commentId);
+    await notifications.archiveForComment(comment);
   } catch (error) {
     console.error(
-      `[notifications] archiving for comment ${commentId} failed`,
+      `[notifications] archiving for comment ${comment.commentId} failed`,
       error
     );
   }
@@ -222,6 +246,7 @@ export function getNotifications(): Notifications {
       ? knockNotifications({
           secretApiKey: env.secretApiKey,
           signingKey: env.signingKey,
+          feedChannelId: env.feedChannelId,
         })
       : noopNotifications();
   }

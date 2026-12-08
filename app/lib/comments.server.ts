@@ -3,11 +3,13 @@ import { comments, courses, lessons, modules, users } from "~/db/schema";
 import { MAX_COMMENT_LENGTH, MIN_COMMENT_LENGTH } from "~/lib/comments";
 import {
   archiveForCommentSafely,
+  notificationKey,
   triggerSafely,
   type NotificationPerson,
   type Notifications,
 } from "~/lib/notifications.server";
-import type { Db } from "~/lib/refunds.server";
+import type { Db } from "~/lib/service.server";
+import { getDatabaseInstanceId } from "~/lib/database-instance.server";
 
 // ─── Comments ───
 // Writing Discussion Questions and Discussion Replies. Every function takes the
@@ -125,6 +127,7 @@ export async function createComment(
         recipients: [instructor],
         actor: asker,
         data: {
+          instanceId: getDatabaseInstanceId(db),
           commentId: comment.id,
           lessonId,
           lessonTitle: course.lessonTitle,
@@ -132,7 +135,7 @@ export async function createComment(
           snippet: snippetOf(trimmed),
           url,
         },
-        idempotencyKey: `discussion-question:${comment.id}`,
+        idempotencyKey: notificationKey(db, "discussion-question", comment.id),
       });
     }
   }
@@ -146,6 +149,7 @@ export async function createComment(
         recipients: [questionAuthor],
         actor: replier,
         data: {
+          instanceId: getDatabaseInstanceId(db),
           commentId: comment.id,
           questionId: parent.id,
           lessonId,
@@ -154,7 +158,7 @@ export async function createComment(
           snippet: snippetOf(trimmed),
           url,
         },
-        idempotencyKey: `discussion-reply:${comment.id}`,
+        idempotencyKey: notificationKey(db, "discussion-reply", comment.id),
       });
     }
   }
@@ -220,7 +224,10 @@ export async function deleteComment(
     .returning()
     .get();
 
-  await archiveForCommentSafely(notifications, commentId);
+  await archiveForCommentSafely(notifications, {
+    instanceId: getDatabaseInstanceId(db),
+    commentId,
+  });
 
   return deleted;
 }

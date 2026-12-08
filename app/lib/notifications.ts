@@ -12,16 +12,7 @@ export type NotificationKind =
   | "discussion-question"
   | "discussion-reply";
 
-// What a person can mute. Each Notification kind belongs to one category.
-export type NotificationCategory =
-  | "refund-request-updates"
-  | "open-refund-requests"
-  | "seat-claims"
-  | "enrollments"
-  | "discussion-questions"
-  | "discussion-replies";
-
-// In the order the settings card lists them.
+// What a person can mute, in the order the settings card lists them.
 export const NOTIFICATION_CATEGORIES = [
   "refund-request-updates",
   "open-refund-requests",
@@ -29,7 +20,24 @@ export const NOTIFICATION_CATEGORIES = [
   "enrollments",
   "discussion-questions",
   "discussion-replies",
-] as const satisfies readonly NotificationCategory[];
+] as const;
+
+export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
+
+// Each Notification kind belongs to one category.
+export const NOTIFICATION_KIND_CATEGORIES: Record<
+  NotificationKind,
+  NotificationCategory
+> = {
+  "refund-request-confirmation": "refund-request-updates",
+  "refund-request-approved": "refund-request-updates",
+  "refund-request-declined": "refund-request-updates",
+  "open-refund-request": "open-refund-requests",
+  "seat-claimed": "seat-claims",
+  "new-enrollment": "enrollments",
+  "discussion-question": "discussion-questions",
+  "discussion-reply": "discussion-replies",
+};
 
 // Only the feed exists in v1; email can join as a new channel.
 export type NotificationChannel = "feed";
@@ -66,6 +74,11 @@ function purchaseOf(data: NotificationData): string {
   return [text(data, "courseTitle"), price(data)].filter(Boolean).join(", ");
 }
 
+// "Lead: rest", dropping whichever part is missing.
+function labelled(lead: string | null, rest: string | null): string {
+  return [lead, rest].filter(Boolean).join(": ");
+}
+
 function seatsLeft(data: NotificationData): string | null {
   const left = data.seatsLeft;
   if (typeof left !== "number") return null;
@@ -89,16 +102,12 @@ export function describeNotification(
     case "discussion-question":
       return {
         title: `${who} asked a question`,
-        detail: [text(data, "lessonTitle"), text(data, "snippet")]
-          .filter(Boolean)
-          .join(": "),
+        detail: labelled(text(data, "lessonTitle"), text(data, "snippet")),
       };
     case "discussion-reply":
       return {
         title: `${who} replied to your question`,
-        detail: [text(data, "lessonTitle"), text(data, "snippet")]
-          .filter(Boolean)
-          .join(": "),
+        detail: labelled(text(data, "lessonTitle"), text(data, "snippet")),
       };
     case "refund-request-confirmation":
       return {
@@ -108,33 +117,25 @@ export function describeNotification(
     case "open-refund-request":
       return {
         title: `${who} asked for a refund`,
-        detail: [purchaseOf(data), text(data, "reason")]
-          .filter(Boolean)
-          .join(": "),
+        detail: labelled(purchaseOf(data), text(data, "reason")),
       };
     case "refund-request-approved":
       return {
         title: "Your Refund Request was approved",
-        detail: [purchaseOf(data), text(data, "decisionNote")]
-          .filter(Boolean)
-          .join(": "),
+        detail: labelled(purchaseOf(data), text(data, "decisionNote")),
       };
     case "refund-request-declined":
       return {
         title: "Your Refund Request was declined",
         detail: [
-          [purchaseOf(data), text(data, "decisionNote")]
-            .filter(Boolean)
-            .join(": "),
+          labelled(purchaseOf(data), text(data, "decisionNote")),
           "You can ask again.",
         ].join(". "),
       };
     case "seat-claimed":
       return {
         title: `${who} claimed a Seat`,
-        detail: [text(data, "courseTitle"), seatsLeft(data)]
-          .filter(Boolean)
-          .join(": "),
+        detail: labelled(text(data, "courseTitle"), seatsLeft(data)),
       };
     case "new-enrollment":
       return {
